@@ -232,6 +232,40 @@ One migration (`0013_medication_staff_documents.sql`, **not yet applied to the c
   `tests/w3-data.test.mjs`, pgTAP `b2_*` in `supabase/tests/rls.test.sql`, four permission-matrix read rows and three
   action rows, `tests-supabase/w3.test.mjs`.
 
+### Phase 4: analytics, identity cards and letters (no schema change)
+
+Read-only screens over data the app already holds: no migration, command, RLS or permission-matrix change.
+
+- **Analytics** (`#/analytics`, `src/domain/analytics.js`, `api.analytics.dashboard({academicYearId?})`). One academic
+  year, month by month, with a year and month picker (the month's figures at a glance; the charts mark that month).
+  Enrolment: attending children per programme and level, and the year's leavers (by `leftOn`). **Joiners are not
+  shown**: no joining date is stored, so none is counted or guessed. Attendance: % present per programme and month
+  ((present + late) / marked days on the programme's working days up to today; unmarked days left out), and children
+  under 75% this term (a term starts on its fee instalment's due date; the year start when none is due yet). Fees:
+  invoiced after concessions by issue month, money received by payment date ('credit' transfers left out), outstanding
+  by 0-30 / 31-60 / 61-90 / over 90 days past the effective due date. Staff: approved leave days per month and staff
+  documents expired, expiring or missing. Learning: observations per programme per month and children not seen recently
+  (`api.learning.nextLessonsForClass`; the real app holds 120 days of staff observations). Charts are inline SVG bars
+  drawn in the screen (app.css tokens, no library), hidden from screen readers and followed by the same figures as a
+  table. The principal sees every section; the accountant the fee section only (the api returns the others as null);
+  teachers, parents and drivers nothing.
+- **Identity cards** (principal only; `#/print/id-card/:id`, `#/print/id-cards/:programId`, `#/print/staff-id/:staffId`
+  or `/all`): eight to an A4 sheet, 85.6 x 54 mm with dashed cut lines. A child's card: name, programme, admission
+  number, blood group only if one is stored (none is today), a guardian's phone, the academic year, and the school's
+  name, address and phone from its settings, left out when unset. **No photo in this phase** (photo consent rules; the
+  screen says so). Staff cards: name, role, the phone the api returns to the principal. Links: the child's page, the
+  class line on Children & families, and Staff, classes & routes.
+- **Letters** (principal only; `#/print/letter/bonafide/:id`, `#/print/letter/leaving/:id`), A4 under the letterhead from
+  the school's settings, signed with the principal's and the director's signature images (Blobs through object URLs;
+  a missing one leaves a line to sign by hand). Bonafide: an attending child is studying in programme X in year Y.
+  Leaving certificate: only for a child who has left **with** a leaving date; date joined shows "Not recorded". The
+  **reference number is derived, not stored** (`BON|LC/<year>/<admission number>/<YYYYMMDD>`): there is no register of
+  issued letters or sequence in this phase, so the same letter printed twice on a day carries the same number.
+- Tests: `tests/w4-ui.test.mjs` reconciles the dashboard against a second path (fee totals = `duesSummary` and
+  `outstandingReport`, the ageing bands split the dues ageing, each programme-month = the sum of `attendanceSummary`,
+  leave days = `approvedLeave`, observations = the stored rows), checks the roles, hostile names, cards without a photo
+  or invented school details, and the leaving-certificate refusals.
+
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.

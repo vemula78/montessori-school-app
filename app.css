@@ -624,7 +624,7 @@ dd { overflow-wrap: anywhere; }
 .idcard-t { width: 100%; min-width: 0; border-collapse: collapse; }
 .idcard-t th, .idcard-t td { padding: 1px 4px 1px 0; text-align: left; font-size: .78rem; background: transparent; border: 0; text-transform: none; letter-spacing: 0; white-space: normal; }
 .idcard-foot { margin-top: auto; font-size: .7rem; color: var(--ink-soft); }
-.idcard-demo { position: absolute; right: 6px; bottom: 4px; font-size: .62rem; font-weight: 900; color: var(--berry); }
+.idcard-demo { align-self: flex-end; font-size: .62rem; font-weight: 900; color: var(--berry); }
 .letter { background: var(--paper); color: var(--ink); max-width: 794px; margin: 0 auto; padding: 28px 32px; border: 1px solid var(--line); border-radius: var(--radius); position: relative; line-height: 1.6; }
 .letter .stamp { display: block; width: fit-content; margin: 0 auto 10px; border: 3px solid var(--berry); color: var(--berry); font-weight: 900; padding: 6px 10px; border-radius: 8px; font-size: .78rem; }
 .letter-head { text-align: center; border-bottom: 2px solid var(--clay); padding-bottom: 8px; margin-bottom: 14px; }
@@ -633,7 +633,7 @@ dd { overflow-wrap: anywhere; }
 .letter-title { text-align: center; font-size: 1.2rem; letter-spacing: .08em; text-transform: uppercase; margin: 18px 0; color: var(--ink); }
 .letter-t { width: 100%; min-width: 0; border-collapse: collapse; margin: 0 0 12px; }
 .letter-t th, .letter-t td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; background: transparent; text-transform: none; letter-spacing: 0; font-size: .9rem; white-space: normal; }
-.letter-sign { display: flex; justify-content: space-between; gap: 24px; margin-top: 48px; flex-wrap: wrap; }
+.letter-sign { display: flex; justify-content: space-between; gap: 72px 24px; margin-top: 72px; flex-wrap: wrap; }
 .letter-signer { min-width: 160px; border-top: 1px solid var(--ink); padding-top: 4px; position: relative; }
-.letter-sigimg { position: absolute; bottom: 100%; left: 0; height: 56px; }
+.letter-sigimg { position: absolute; bottom: 100%; left: 0; width: 100%; height: 56px; }
 .letter-sigimg img { max-height: 56px; max-width: 180px; }
