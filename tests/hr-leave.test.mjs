@@ -251,3 +251,15 @@ test('visibility (demo api, as RLS): staff see only their own leave; the princip
   for (const f of ['types', 'myRequests', 'myBalances', 'requests', 'approvedLeave']) await assert.rejects(api.hr[f](), { code: 'NOT_ALLOWED' }, f);
   await assert.rejects(api.hr.apply({}), { code: 'NOT_ALLOWED' });
 });
+
+test('audit log: the accountant does not read staff-leave decisions, cancellations or balance corrections (they would show a rejected or cancelled leave); the principal does', async () => {
+  const api = createApi({ backend: memoryBackend(), sessionBackend: memoryBackend(), seedFn: () => buildSeed(NOW), clock: () => NOW });
+  await api.ready();
+  const HR_ENTITIES = ['staffLeave', 'leaveAdjustment'];
+  api.session.set('persona-stf-principal');
+  assert.ok((await api.audit.list({})).some(r => HR_ENTITIES.includes(r.entity)), 'the sample data has staff-leave audit rows');
+  api.session.set('persona-stf-accountant');
+  const rows = await api.audit.list({});
+  assert.ok(rows.length > 0, 'the accountant still reads the rest of the log');
+  assert.ok(!rows.some(r => HR_ENTITIES.includes(r.entity)));
+});

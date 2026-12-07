@@ -20,7 +20,7 @@
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(309);
+select plan(311);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -507,6 +507,17 @@ select ok((select count(*) from public.audit_log where entity <> 'appUser') > 0,
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000001');
 select ok((select count(*) from public.audit_log where entity = 'appUser') > 0, 'adm_principal_reads_account_desk_audit');
+reset role;
+-- staff leave decisions and balance corrections in the audit log are the principal's (the accountant reads approved dates only, 0012)
+insert into public.audit_log (id, doc) values ('aud-t-hr1', jsonb_build_object('id', 'aud-t-hr1', 'ts', '2026-10-03T05:00:00.000Z', 'actorRole', 'admin',
+  'actorId', 'stf-principal', 'entity', 'staffLeave', 'entityId', 'slr-t-1', 'action', 'reject', 'summary', 'leave rejected')),
+  ('aud-t-hr2', jsonb_build_object('id', 'aud-t-hr2', 'ts', '2026-10-03T05:00:00.000Z', 'actorRole', 'admin',
+  'actorId', 'stf-principal', 'entity', 'leaveAdjustment', 'entityId', 'lad-t-1', 'action', 'create', 'summary', 'opening balance'));
+select tests.as_user('00000000-0000-4000-8000-000000000003');
+select is((select count(*)::int from public.audit_log where entity in ('staffLeave', 'leaveAdjustment')), 0, 'hr_accountant_reads_no_staff_leave_audit');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000001');
+select is((select count(*)::int from public.audit_log where id in ('aud-t-hr1', 'aud-t-hr2')), 2, 'hr_principal_reads_staff_leave_audit');
 reset role;
 select throws_ok($$update public.audit_log set doc = doc where id = 'aud-t-acct'$$, '42501', null, 'adm_audit_log_still_append_only');
 

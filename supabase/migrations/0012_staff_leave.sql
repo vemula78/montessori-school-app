@@ -9,6 +9,7 @@
 --   * staff_leave_days: the dates and type (never the reason or the notes) of every request, kept by a trigger. The
 --     accountant reads the approved ones (payroll); the snapshot adds them to the accountant's staffLeaveRequests with
 --     reason, decisionNote and cancelReason null.
+--   * audit_log: staff-leave decisions and corrections (entities staffLeave, leaveAdjustment) are the principal's.
 -- Writes only through the command function (persist, service role). Nothing here is deleted by retention: staff leave
 -- records are kept (owner decision pending); persist therefore accepts no deletes for these collections.
 -- persist / load_slice / my_snapshot of 0011 move to schema app and are wrapped here (the 0004–0011 pattern).
@@ -148,6 +149,16 @@ begin
   end if;
   return r;
 end $$;
+
+-- ---------------------------------------------------------------- audit log: staff-leave rows are the principal's
+-- A decision, cancellation or balance correction would show the accountant a rejected or cancelled leave; the
+-- accountant reads approved dates through staff_leave_days instead. (0008's policy, plus the two staff-leave entities.)
+drop policy read_scoped on public.audit_log;
+create policy read_scoped on public.audit_log for select to authenticated using (
+  case (select app.my_role())
+    when 'admin' then true
+    when 'accountant' then entity is distinct from 'appUser' and entity is distinct from 'staffLeave' and entity is distinct from 'leaveAdjustment'
+    else false end);
 
 -- ---------------------------------------------------------------- grants
 revoke all on public.leave_types, public.staff_leave_requests, public.leave_adjustments, public.staff_leave_days from anon, authenticated;

@@ -508,11 +508,13 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     markReadMany: op(async (ids) => { for (const id of ids) await cmd('diary.markRead')(id); }),
   };
 
-  // the accountant reads the audit log except the account desk's rows (entity appUser), as the real app's RLS does
+  // the accountant reads the audit log except the account desk's rows (entity appUser) and staff-leave decisions and
+  // corrections (they would show a rejected or cancelled leave; the accountant reads approved dates only), as RLS does
+  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment'];
   const audit = { list: op(q => {
     allow('admin', 'accountant');
     const rows = listAudit(db(), q || {});
-    return me().role === 'admin' ? rows : rows.filter(r => r.entity !== 'appUser');
+    return me().role === 'admin' ? rows : rows.filter(r => !PRINCIPAL_ONLY_AUDIT.includes(r.entity));
   }) };
 
   // ---------------- administration: data requests, announcement, oversight (same reads and commands in both modes) ----------------
