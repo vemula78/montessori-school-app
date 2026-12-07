@@ -271,6 +271,7 @@ select { appearance: auto; }
 .badge.clay { background: var(--clay-soft); color: var(--clay); }
 .badge.mute { background: var(--tint); color: var(--ink-soft); }
 .badge.sim { background: var(--ink); color: #fff; }
+.badge.urgent { background: var(--berry); color: #fff; } /* the pairing of .banner.alarm */
 .chip { appearance: none; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 999px; min-height: 38px; padding: 0 14px; font: inherit; font-weight: 800; font-size: .85rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .chip { text-decoration: none; }
 .chip[aria-pressed="true"], .chip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
@@ -299,6 +300,9 @@ select { appearance: auto; }
 .banner.alarm { background: var(--berry); color: #fff; border-color: var(--berry); font-size: 1.05rem; }
 .banner.alarm .btn { color: var(--berry); }
 .banner .row { gap: 8px; }
+/* an unread urgent notice at the top of the parent's home (the pairing of .banner.bad, with a solid Brick edge) */
+.urgent-note { display: block; min-height: var(--tap); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; font-weight: 700; background: var(--berry-soft); color: var(--berry); border: 2px solid var(--berry); border-left-width: 8px; text-decoration: none; }
+.urgent-note .open { float: right; font-weight: 800; text-decoration: underline; }
 .banner .btn { background: var(--paper); }
 .toast-host { position: fixed; left: 0; right: 0; bottom: calc(var(--tab-h) + 12px); z-index: 90; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; padding: 0 14px; }
 .toast { background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 700; font-size: .92rem; box-shadow: var(--shadow); max-width: 520px; pointer-events: auto; }
