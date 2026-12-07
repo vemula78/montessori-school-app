@@ -60,6 +60,17 @@ export const FIXTURE = {
       status: 'ready', uploadedBy: 'stf-principal', uploadedAt: '2026-06-01T05:00:00.000Z', removedBy: null, removedAt: null, objectDeletedAt: null }],
   },
 };
+// schema v7 (0013): a medicine grd-02 authorised for stu-04 (Primary A) and one dose; the seed's sample medicines are
+// for another Primary A family (grd-03, the no-consent actor), so the consented parent needs these rows.
+FIXTURE.v7 = {
+  medAuthorisations: [{ id: 'med-matrix-1', studentId: 'stu-04', guardianId: 'grd-02', medicine: 'Matrix syrup (sample)', dose: '5 ml', route: 'mouth',
+    schedule: { kind: 'times', times: ['09:30'] }, fromDate: '2026-10-01', toDate: '2099-01-01', storage: '', declaredAt: '2026-10-01T03:00:00.000Z', status: 'active',
+    createdAt: '2026-10-01T03:00:00.000Z', stoppedAt: null, stoppedBy: null }],
+  medDoses: [{ id: 'mdd-matrix-1', authId: 'med-matrix-1', studentId: 'stu-04', date: '2026-10-01', time: '09:35', slot: '09:30', outcome: 'given', dose: '5 ml',
+    reason: null, givenBy: 'stf-teacher-pa', witnessId: null, note: '', recordedAt: '2026-10-01T04:05:00.000Z' }],
+};
+/** Table of each v7 fixture collection. */
+export const V7_TABLES = { medAuthorisations: 'med_authorisations', medDoses: 'med_doses' };
 /** Table of each care collection (scripts/permissions-sql.mjs inserts FIXTURE.care there). */
 export const CARE_TABLES = { leaveRequests: 'leave_requests', pickupContacts: 'pickup_contacts', pickups: 'pickups' };
 /** Table of each v5 fixture collection. */
@@ -137,6 +148,14 @@ export const PERMISSIONS = {
       js: { kind: 'read', name: 'otherStaffLeave' }, sql: "select count(*) from public.staff_leave_requests where staff_id <> coalesce(app.my_staff_id(), '')" },
     { key: 'staff_leave_approved_days', label: 'Approved staff leave: dates and type only', allow: row(Y, N, N, Y, N, N, N),
       js: { kind: 'read', name: 'approvedStaffLeaveDays' }, sql: "select count(*) from public.staff_leave_days where status = 'approved'" },
+    { key: 'medicines_authorised', label: 'Medicines families authorised for their children', allow: row(Y, N, Y, N, N, Y, N),
+      js: { kind: 'read', name: 'medAuthorisations' }, sql: 'select count(*) from public.med_authorisations' },
+    { key: 'medicine_doses', label: 'Medicine doses given or not given', allow: row(Y, N, Y, N, N, Y, N),
+      js: { kind: 'read', name: 'medDoses' }, sql: 'select count(*) from public.med_doses' },
+    { key: 'staff_documents_own', label: 'Their own staff documents (certificates, checks)', allow: row(Y, N, Y, Y, Y, N, N),
+      js: { kind: 'read', name: 'ownStaffDocuments' }, sql: "select count(*) from public.staff_documents where staff_id = coalesce(app.my_staff_id(), '')" },
+    { key: 'staff_documents_others', label: "Other staff members' documents", allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'read', name: 'otherStaffDocuments' }, sql: "select count(*) from public.staff_documents where staff_id <> coalesce(app.my_staff_id(), '')" },
     { key: 'curriculum', label: 'Curriculum', allow: row(Y, N, Y, N, N, N, N),
       js: { kind: 'read', name: 'curriculum' }, sql: 'select count(*) from public.presentations' },
     { key: 'bus_positions', label: 'Bus trips and positions', allow: row(Y, N, N, Y, Y, Y, N),
@@ -146,6 +165,12 @@ export const PERMISSIONS = {
       js: { kind: 'command', name: 'hr.applyLeave', args: [{}] }, sql: null },
     { key: 'set_leave_types', label: 'Set leave types and adjust leave balances', allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'command', name: 'hr.saveLeaveType', args: [{}] }, sql: null },
+    { key: 'authorise_medicine', label: 'Authorise a medicine for their own child', allow: row(N, N, N, N, N, Y, N),
+      js: { kind: 'command', name: 'medication.authorise', args: [{ studentId: 'stu-04' }] }, sql: null },
+    { key: 'record_medicine_dose', label: 'Record a medicine dose', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'medication.recordDose', args: [{ authId: 'med-matrix-1' }] }, sql: null },
+    { key: 'keep_staff_documents', label: 'Add, change or remove staff documents', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'staffDocs.save', args: [{}] }, sql: null },
     { key: 'record_payment', label: 'Record a payment', allow: row(Y, N, N, Y, N, N, N),
       js: { kind: 'command', name: 'fees.recordPayment', args: [{ studentId: 'stu-03', amountPaise: 100, mode: 'cash', paidOn: TODAY }] }, sql: null },
     { key: 'school_notice', label: 'Send a school-wide notice', allow: row(Y, N, N, N, N, N, N),
@@ -230,6 +255,11 @@ const READS = {
   leaveTypes: (db, p) => ['admin', 'teacher', 'accountant', 'driver'].includes(p.role) && db.leaveTypes.length > 0,
   otherStaffLeave: (db, p) => p.role === 'admin' && anyOf(db.staffLeaveRequests, r => r.staffId !== p.staffId),
   approvedStaffLeaveDays: (db, p) => STAFF_SEES_ALL.includes(p.role) && anyOf(db.staffLeaveRequests, r => r.status === 'approved'),
+  // schema v7 (0013): medicines read like the diary; staff documents the principal all, other staff their own
+  medAuthorisations: (db, p) => anyOf(db.medAuthorisations, r => learner(p, r.studentId)),
+  medDoses: (db, p) => anyOf(db.medDoses, r => learner(p, r.studentId)),
+  ownStaffDocuments: (db, p) => ['admin', 'teacher', 'accountant', 'driver'].includes(p.role) && anyOf(db.staffDocuments, d => d.staffId === p.staffId),
+  otherStaffDocuments: (db, p) => p.role === 'admin' && anyOf(db.staffDocuments, d => d.staffId !== p.staffId),
   curriculum: (db, p) => ['admin', 'teacher'].includes(p.role) && db.presentations.length > 0,
   busPositions: (db, p) => anyOf(db.trips, t => (t.positions || []).length > 0 && (STAFF_SEES_ALL.includes(p.role)
     || (p.role === 'driver' && anyOf(db.routes, r => r.id === t.routeId && (r.driverId === p.staffId || r.attendantId === p.staffId)))
@@ -273,5 +303,6 @@ export function withFixture(db) {
   for (const r of FIXTURE.dataRequests) db.dataRequests.push({ ...r, filedAt: '2026-10-01T05:00:00.000Z', filedBy: r.guardianId, updatedAt: '2026-10-01T05:00:00.000Z', resolution: null, decidedBy: null, decidedAt: null });
   for (const [c, rows] of Object.entries(FIXTURE.care)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push({ ...r });
   for (const [c, rows] of Object.entries(FIXTURE.v5)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
+  for (const [c, rows] of Object.entries(FIXTURE.v7)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
   return db;
 }
