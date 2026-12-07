@@ -197,11 +197,11 @@ Deno.serve(async (req) => {
       const deletes: Record<string, string[]> = {};
       // schema v8: admissions enquiries due under their fixed rule (plan.enquiries) go in the same purge
       for (const c of [...Object.values(plan.categories), plan.enquiries] as any[]) for (const [col, keys] of Object.entries(c.deletes)) deletes[col] = [...new Set([...(deletes[col] || []), ...(keys as string[])])];
-      const due = { ...Object.fromEntries(Object.entries(plan.categories).map(([k, c]: [string, any]) => [k, { months: c.months, students: c.students.length, due: c.due }])), enquiries: { due: plan.enquiries.due } };
+      const due = Object.fromEntries(Object.entries(plan.categories).map(([k, c]: [string, any]) => [k, { months: c.months, students: c.students.length, due: c.due }]));
       const purged = expire.length || Object.keys(deletes).length
         ? (await runCommand('retention.purge', [{ expire, deletes }], system('cron-daily'))).result
         : { requested: 0, expired: 0, deleted: {}, skipped: 0 };
-      return { asOf: today, leftWithoutDate: plan.leftWithoutDate.length, due, purged };
+      return { asOf: today, leftWithoutDate: plan.leftWithoutDate.length, due, enquiriesDue: plan.enquiries.due, purged };
     });
 
     await step(report, only, 'photosCleanup', async () => ({ ...(await cleanupDeleting(null)), ...(await sweepPhotos(nowMs)) }));

@@ -52,6 +52,14 @@ for (const c of db.pickupContacts) {
   if (!FAKE_SURNAMES.includes(last)) hit('surname not in FAKE_SURNAMES', `pickupContact ${c.id}`, last);
   phones++; if (!PHONE_RE.test(c.phone)) hit('phone not fake pattern', `pickupContact ${c.id}`, mask(String(c.phone)));
 }
+// admissions enquiries (schema v8): the enquirer's last name, phone and email are fake too (admitted ones hold none)
+for (const e of db.enquiries) {
+  if (e.status === 'admitted') continue;
+  const last = String(e.enquirerName || '').trim().split(/\s+/).at(-1);
+  if (!FAKE_SURNAMES.includes(last)) hit('surname not in FAKE_SURNAMES', `enquiry ${e.id}`, last);
+  phones++; if (!PHONE_RE.test(e.phone)) hit('phone not fake pattern', `enquiry ${e.id}`, mask(String(e.phone)));
+  if (e.email) { emails++; if (!String(e.email).endsWith('@example.com')) hit('email not @example.com', `enquiry ${e.id}`, String(e.email).replace(/^[^@]*/, '…')); }
+}
 phones++;
 if (!PHONE_RE.test(db.school.phone)) hit('phone not fake pattern', 'school', mask(String(db.school.phone)));
 // schema v5 school settings: the report footer's phones and emails, the director, the privacy contact
