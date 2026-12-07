@@ -35,6 +35,7 @@ import { progressState, progressHistory } from '../domain/progress.js';
 import { nextLessonsForChild, nextLessonsForClass } from '../domain/next-lessons.js';
 import { listReports, getReport } from '../domain/reports.js';
 import { reportDraft } from '../domain/report-drafts.js';
+import { homeTip } from '../domain/home-tips.js';
 import { photoView } from '../domain/photos.js';
 import { retentionPlan } from '../domain/retention.js';
 import { createDemoPhotos } from './demo-photos.js';
@@ -759,6 +760,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
 
   /** Read-only learning suggestions (staff of the child). */
   const learning = {
+    /** homeTip(area, seed) → one short "how to help at home" sentence for a classroom area, or null. Pure; the seed (an observation id) keeps the pick stable. */
+    homeTip: op((area, seed) => homeTip(area, seed)),
     /** nextLessons(studentId) → {ageMonths, areas:[{area, current, next, nextCount, later, laterCount, lastSeen, daysSince, notSeen}]} from the curriculum and the current progress. */
     nextLessons: op((studentId, { notSeenDays } = {}) => {
       const p = allow('admin', 'teacher'); mustSee(p, studentId);

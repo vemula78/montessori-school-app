@@ -362,6 +362,10 @@ first child, and a failing source is named in a quiet note while the rest is sho
 view (`#/diary?view=week`): Monday to Saturday of the chosen week, one line per entry, each day linking to its Today page.
 Tests: `tests/w5-ui.test.mjs`.
 
+Under every shared observation, parents (Today and Learning) see one short "How to help at home" tip for the observation's
+classroom area, picked from the observation id by the pure `src/domain/home-tips.js` through `api.learning.homeTip` (nothing
+stored; staff screens and the printed report are unchanged). Tests: `tests/w6-home-tips.test.mjs`.
+
 ### Access model (RLS)
 
 `anon`: nothing. `authenticated`: SELECT only, by role — admin all; accountant all but health notes; teacher own

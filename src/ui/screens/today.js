@@ -62,7 +62,8 @@ export async function render(ctx) {
   if (diary.ok) for (const e of diary.v) items.push({ time: hhmm(e.createdAt), tag: 'diary', html: `${entryBody(e)}${e.type === 'needs' ? `<div>${needsLine(e)}</div>` : ''}` }); else failed.push('the diary');
   if (obs.ok) {
     for (const o of obs.v) {
-      items.push({ time: '', tag: 'learning', html: `<strong>${esc(AREA[o.area] || o.area || '')}</strong>${o.presentationName ? ` &middot; ${esc(o.presentationName)}` : ''}<div class="obs-text">${esc(o.text)}</div>${o.photoIds?.length ? `<div class="photo-row">${o.photoIds.map((id) => photoImg(id)).join('')}</div>` : ''}` });
+      const tip = await Promise.resolve(api.learning.homeTip(o.area, o.id)).catch(() => null);
+      items.push({ time: '', tag: 'learning', html: `<strong>${esc(AREA[o.area] || o.area || '')}</strong>${o.presentationName ? ` &middot; ${esc(o.presentationName)}` : ''}<div class="obs-text">${esc(o.text)}</div>${tip ? `<div class="home-tip"><small><strong>How to help at home:</strong> ${esc(tip)}</small></div>` : ''}${o.photoIds?.length ? `<div class="photo-row">${o.photoIds.map((id) => photoImg(id)).join('')}</div>` : ''}` });
     }
   } else failed.push('shared observations');
   if (pick.ok) for (const p of pick.v) items.push({ time: p.time, tag: 'pickup', html: `${esc(p.text)}${p.note ? ` &mdash; ${esc(p.note)}` : ''}` }); else failed.push('pick-up');

@@ -73,7 +73,7 @@ export async function saveObservation(ctx, v, prepared = null) {
 }
 
 // ---------------------------------------------------------------- observation cards
-function obsCard(o, s, { staff, canShare, noPhoto }) {
+function obsCard(o, s, { staff, canShare, noPhoto, tip = '' }) {
   const photos = (o.photoIds || []).map((id) => (staff
     ? `<div class="stack" style="margin:0"><div>${photoImg(id)}</div><button class="btn" data-rm-photo="${esc(id)}" aria-label="Remove this photo">Remove</button></div>`
     : photoImg(id)));
@@ -83,6 +83,7 @@ function obsCard(o, s, { staff, canShare, noPhoto }) {
       <div class="row">${badge(AREA_LABEL[o.area] || o.area, 'clay')}${staff ? shared : ''}</div></div>
     ${o.presentationName ? `<small>${esc(o.presentationName)}</small>` : ''}
     <div class="obs-text">${esc(o.text)}</div>
+    ${tip ? `<div class="home-tip"><small><strong>How to help at home:</strong> ${esc(tip)}</small></div>` : ''}
     ${photos.length ? `<div class="photo-row">${photos.join('')}</div>` : ''}
     ${staff && canShare ? `<div class="row">
       ${o.sharedAt ? `<button class="btn" data-unshare="${esc(o.id)}">Unshare</button>` : `<button class="btn primary" data-share="${esc(o.id)}">Share with family</button><button class="btn" data-edit="${esc(o.id)}">Edit</button><button class="btn" data-remove-obs="${esc(o.id)}">Remove</button>`}
@@ -483,6 +484,7 @@ async function parentView(ctx) {
     api.evaluations.list({ studentId: kid.id })]); // published annual Progress Reports only (the api's rule for parents)
   const hidden = consent && consent[kid.id] === false; // strict rule: until every guardian using the app has agreed
   const obs = (query.all ? all : all.slice(0, 10)).map((o) => (hidden ? { ...o, photoIds: [] } : o)); // newest first; older on request
+  const tips = new Map(await Promise.all(obs.map(async (o) => [o.id, await Promise.resolve(api.learning.homeTip(o.area, o.id)).catch(() => null)])));
   ctx.el.innerHTML = `${pageHead('Learning', fullName(kid))}
     ${kids.length > 1 ? `<div class="row" style="margin-bottom:12px"><div class="seg" role="tablist">${kids.map((k) => `<button role="tab" aria-pressed="${k.id === kid.id}" data-kid="${esc(k.id)}">${esc(k.firstName)}</button>`).join('')}</div></div>` : ''}
     <div class="stack">
@@ -492,7 +494,7 @@ async function parentView(ctx) {
         : empty('No termly report yet', 'Your child’s teacher and the principal publish a report at the end of each term.')}
       <h2>Shared by the teacher</h2>
       ${hidden ? banner('info', `Photos of ${esc(kid.firstName)} are hidden until every parent or guardian who uses the app has agreed to photos (Settings &gt; My privacy choices).`) : ''}
-      ${obs.length ? obs.map((o) => obsCard(o, kid, { staff: false, canShare: false, noPhoto: new Set() })).join('') : empty('Nothing shared yet', 'The teacher chooses which observations and photos to share with you.')}
+      ${obs.length ? obs.map((o) => obsCard(o, kid, { staff: false, canShare: false, noPhoto: new Set(), tip: tips.get(o.id) || '' })).join('') : empty('Nothing shared yet', 'The teacher chooses which observations and photos to share with you.')}
       ${all.length > obs.length ? `<div><button class="btn" id="l-older">Show older (${all.length - obs.length})</button></div>` : ''}</div>`;
   loadPhotos(ctx, ctx.el);
   ctx.el.querySelectorAll('[data-kid]').forEach((b) => b.addEventListener('click', () => ctx.setQuery({ student: b.dataset.kid })));
