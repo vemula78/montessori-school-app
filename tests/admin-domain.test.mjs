@@ -265,15 +265,15 @@ test('permission matrix: a policy requiring two-step closes the unenrolled accou
 
 // ---------------------------------------------------------------- schema v3
 test('schema v3: dataRequests collection and school.announcement; migrate v2 → v3 adds them empty and keeps everything else', () => {
-  assert.equal(SCHEMA_VERSION, 5, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
+  assert.equal(SCHEMA_VERSION, 6, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
   assert.ok(COLLECTIONS.includes('dataRequests'));
   const v2 = seed();
   delete v2.dataRequests; delete v2.school.announcement; v2.schemaVersion = 2;
   for (const c of ['leaveRequests', 'pickupContacts', 'pickups', ...V5_COLLECTIONS]) delete v2[c];
   for (const k of V5_SCHOOL_KEYS) delete v2.school[k];
-  const before = JSON.stringify({ ...v2, schemaVersion: 5 });
+  const before = JSON.stringify({ ...v2, schemaVersion: SCHEMA_VERSION });
   const m = migrate(structuredClone(v2));
-  assert.equal(m.schemaVersion, 5);
+  assert.equal(m.schemaVersion, SCHEMA_VERSION);
   assert.deepEqual(m.dataRequests, []);
   assert.equal(m.school.announcement, null);
   const { dataRequests, leaveRequests, pickupContacts, pickups, ...rest } = m; void dataRequests; void leaveRequests; void pickupContacts; void pickups;

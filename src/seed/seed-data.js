@@ -21,6 +21,7 @@ import { generateReport, saveNarratives, submitReport, publishReport } from '../
 import { startEvaluation, saveEvaluation, submitEvaluation, publishEvaluation, rubricItems } from '../domain/evaluations.js';
 import { claimUpiPayment } from '../domain/upi.js';
 import { publishSlots, bookSlot } from '../domain/ptm.js';
+import { saveLeaveType, adjustBalance, applyLeave, decideLeave } from '../domain/hr.js';
 import { starterPresentations } from '../domain/curriculum-starter.js';
 import { CONSENT_VERSION } from '../domain/commands.js';
 import { startTrip, recordPosition, markChild, endTrip } from '../domain/transport.js';
@@ -542,6 +543,32 @@ export function buildSeed(now = new Date()) {
     const ptm = createEvent(db, { academicYearId: AY, type: 'ptm', title: 'Parent-teacher meeting - Primary A (sample)', startDate: d, endDate: d, programIds: [P.pa], description: 'Book a slot in the app.' }, nowCtx(ADMIN, 9, 0));
     const { slots } = publishSlots(db, { eventId: ptm.id, programId: P.pa, from: '15:00', to: '16:00', minutes: 15, teacherId: ID.tPA }, nowCtx(tea(ID.tPA), 9, 30));
     bookSlot(db, slots[1].id, stu.Neel, nowCtx(par('Neel'), 19, 0), grd.Neel);
+  }
+
+  // ---------------------------------------------------------------- staff leave (schema v6): sample leave types and
+  // allowances (the school sets its own), one opening balance, and requests waiting, approved and rejected
+  {
+    const hctx = (actor, date, hh = 9) => ({ actor, now: isoAt(date, hh, 0), today: date });
+    const workDay = (from, step) => { let d = from; for (let i = 0; i < 14 && !isWorkingDay(db, d); i++) d = addDays(d, step); return d; };
+    const cl = saveLeaveType(db, { name: 'Casual leave (sample)', code: 'CL', daysPerYear: 12, halfDayAllowed: true }, ctxAt('2026-06-01', ADMIN));
+    const sl = saveLeaveType(db, { name: 'Sick leave (sample)', code: 'SL', daysPerYear: 6, halfDayAllowed: true }, ctxAt('2026-06-01', ADMIN));
+    const lwp = saveLeaveType(db, { name: 'Leave without pay (sample)', code: 'LWP', daysPerYear: null, halfDayAllowed: false }, ctxAt('2026-06-01', ADMIN));
+    adjustBalance(db, { staffId: ID.tPB, typeId: cl.id, academicYearId: AY, days: -2, reason: 'Joined in August: allowance for the part year' }, ctxAt('2026-08-03', ADMIN));
+    const inYear = (d) => d >= '2026-06-01' && d <= '2027-05-31';
+    const asked = addDays(today, -6);
+    // the floating teacher is away today (approved last week), so "Away today" has a row on a school day
+    const awayFrom = workDay(today, 1);
+    if (inYear(asked) && inYear(addDays(awayFrom, 21))) {
+      const away = applyLeave(db, { typeId: cl.id, fromDate: awayFrom, toDate: awayFrom, reason: 'Family function out of town' }, hctx(tea(ID.tFloat), asked), ID.tFloat);
+      decideLeave(db, away.id, { decision: 'approve', note: '' }, hctx(ADMIN, addDays(asked, 1)), ID.principal);
+      const next = workDay(addDays(today, 8), 1);
+      applyLeave(db, { typeId: cl.id, fromDate: next, toDate: workDay(addDays(next, 1), 1), reason: 'Travelling to my home town' }, hctx(tea(ID.tPA), addDays(today, -1), 17), ID.tPA);
+      const half = workDay(addDays(today, 4), 1);
+      applyLeave(db, { typeId: sl.id, fromDate: half, toDate: half, halfDay: true, reason: 'Dental appointment in the afternoon' }, hctx(ACCT, addDays(today, -1), 12), ID.accountant);
+      const no = workDay(addDays(today, 15), 1);
+      const refused = applyLeave(db, { typeId: lwp.id, fromDate: no, toDate: workDay(addDays(no, 4), 1), reason: 'Personal work' }, hctx({ role: 'driver', id: ID.d1 }, addDays(today, -3)), ID.d1);
+      decideLeave(db, refused.id, { decision: 'reject', note: 'No stand-in driver that week; please pick other dates' }, hctx(ADMIN, addDays(today, -2)), ID.principal);
+    }
   }
 
   // ---------------------------------------------------------------- one ended simulated trip (previous school day)

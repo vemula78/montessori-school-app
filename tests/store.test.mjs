@@ -154,7 +154,7 @@ const v1Blob = () => {
   return d;
 };
 
-test('DB_KEY v6: returning demo visitors get the full wave-2 sample data (health alerts, notice files, PTM slots, payment claims), not the partial v5 data saved while wave 2 was being built', () => assert.equal(DB_KEY, 'montessori.db.v6'));
+test('DB_KEY v7: returning demo visitors get the staff-leave sample data (leave types, requests, opening balances); migrate() alone would leave those lists empty', () => assert.equal(DB_KEY, 'montessori.db.v7'));
 
 test('a stored v1 document is migrated on load: new collections empty, leftOn null, retention not decided, nothing else changed', () => {
   const be = memoryBackend();
@@ -163,7 +163,7 @@ test('a stored v1 document is migrated on load: new collections empty, leftOn nu
   const s = new Storage({ backend: be, seedFn: seed, clock });
   assert.equal(s.load().status, 'ok');
   assert.equal(s.db.schemaVersion, SCHEMA_VERSION);
-  assert.equal(SCHEMA_VERSION, 5);
+  assert.equal(SCHEMA_VERSION, 6);
   for (const c of ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles']) assert.deepEqual(s.db[c], [], c);
   assert.ok(s.db.students.every(x => x.leftOn === null));
   assert.deepEqual(Object.values(s.db.school.retention), [null, null, null, null, null]);
