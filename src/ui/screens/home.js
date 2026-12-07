@@ -165,6 +165,7 @@ async function teacherHome(ctx) {
     <div class="row between" style="margin-top:20px"><h2 style="margin:0">Coming up</h2><a class="btn sm" href="#/calendar">Calendar</a></div>${eventList(evs)}`;
 }
 
+const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver' };
 async function adminHome(ctx) {
   const { api, db } = ctx;
   const today = todayISO();
@@ -209,6 +210,8 @@ async function adminHome(ctx) {
       } catch { busFail += 1; }
     }
   } catch { busFail += 1; }
+  let leavePending = 0, away = [];
+  try { leavePending = await api.hr.pendingCount(); away = await api.hr.awayToday(); } catch { /* the Staff leave page shows them */ }
   const evs = await upcomingEvents(ctx);
   const notices = indexBy(db.notices);
   const awaiting = db.noticeReceipts.filter((r) => notices.get(r.noticeId)?.requiresAck && !r.ackAt);
@@ -231,13 +234,15 @@ async function adminHome(ctx) {
     unreadMsgs && ['#/messages', 'chat', `${plural(unreadMsgs, 'parent message', 'parent messages')} not yet read by staff`],
     awaitingNotices && ['#/notices', 'bell', `${plural(awaitingNotices, 'notice', 'notices')} awaiting acknowledgement (${plural(awaiting.length, 'parent', 'parents')})`],
     overdueKids && ['#/reports', 'rupee', `${plural(overdueKids, 'child', 'children')} with overdue fees`],
+    leavePending && ['#/staff-leave', 'calendar', `${plural(leavePending, 'staff leave request', 'staff leave requests')} waiting`],
     openRequests && [ctx.href('/admin', { tab: 'requests' }), 'shield', `${plural(openRequests, 'open data request', 'open data requests')} (privacy law: answer promptly)`],
     undecided && ['#/settings', 'shield', `${plural(undecided, 'kind of record has', 'kinds of record have')} no retention period yet, so nothing of that kind is ever deleted`],
     leftNoDate && [ctx.href('/people', { status: 'nodate' }), 'users', `${plural(leftNoDate, 'child', 'children')} left without a leaving date (needed for deleting their records on time)`],
   ].filter(Boolean);
   const attention = `<h2 style="margin-top:20px">Needs attention</h2>${todo.length
     ? `<ul class="list card-list">${todo.map(([h, ic, t]) => `<li><a class="row" href="${esc(h)}" style="text-decoration:none;color:inherit">${icon(ic)}<span class="grow">${esc(t)}</span><span aria-hidden="true">&rarr;</span></a></li>`).join('')}</ul>`
-    : empty('All clear', 'Nothing is waiting for you right now.')}`;
+    : empty('All clear', 'Nothing is waiting for you right now.')}
+    ${away.length ? `<h2 style="margin-top:20px">Away today</h2><ul class="list card-list">${away.map((a) => `<li><div class="row between"><span><strong>${esc(a.staffName)}</strong> <small>${esc(ROLE_LABEL[a.role] || a.role || '')}</small></span><span>${esc(a.typeName)}${a.halfDay ? ' (half day)' : ''}</span></div></li>`).join('')}</ul>` : ''}`;
   return `
     <div class="page-head"><div><h1>School overview</h1><div class="sub">${fdate(today)} &middot; ${esc(db.academicYears.find((a) => a.id === ayId)?.label || DASH)}</div></div></div>
     ${await yearBanner(ctx)}

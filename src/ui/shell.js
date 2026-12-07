@@ -18,6 +18,8 @@ const N = {
   reports: { path: '/reports', label: 'Reports', icon: 'chart' },
   audit: { path: '/audit', label: 'Audit log', icon: 'shield' },
   children: { path: '/people', label: 'Children & families', icon: 'users', short: 'Children' },
+  myLeave: { path: '/my-leave', label: 'My leave', icon: 'calendar' },
+  staffLeave: { path: '/staff-leave', label: 'Staff leave', icon: 'users' },
   setup: { path: '/setup', label: 'Staff, classes & routes', icon: 'gear', short: 'Set-up' },
   administration: { path: '/admin', label: 'Administration', icon: 'users', short: 'Admin' },
   settings: { path: '/settings', label: 'Settings', icon: 'gear' },
@@ -27,11 +29,11 @@ const N = {
 };
 
 export const NAV = {
-  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'audit', 'children', 'setup', 'administration', 'settings'],
-  teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'learning', 'evaluations'],
-  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'calendar', 'audit'],
+  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'audit', 'children', 'setup', 'staffLeave', 'myLeave', 'administration', 'settings'],
+  teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'learning', 'evaluations', 'myLeave'],
+  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'calendar', 'myLeave', 'audit'],
   parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees'],
-  driver: ['home', 'trip', 'calendar'],
+  driver: ['home', 'trip', 'calendar', 'myLeave'],
 };
 
 // Extra rail items in the real app, inserted before the named existing item. The demo's menus are left exactly as they were.
@@ -44,7 +46,7 @@ export const isTouchRole = (role) => role === 'parent' || role === 'driver';
 // Teachers keep the rail on a wide screen but get the bottom tab bar on a phone: seven tabs fit in one row, so the
 // calendar stays in the rail and on the home page (Coming up), and Progress Reports in the rail and on Learning.
 const PHONE_TABS = (role) => role === 'teacher';
-const PHONE_TAB_SKIP = new Set(['/calendar', '/evaluations']);
+const PHONE_TAB_SKIP = new Set(['/calendar', '/evaluations', '/my-leave']);
 export function navFor(role, real = false, { noBus = false } = {}) {
   const keys = [...(NAV[role] || ['home'])];
   if (role === 'parent' && noBus) keys.splice(keys.indexOf('bus'), 1, 'calendar'); // no child on a route: the calendar every family needs
