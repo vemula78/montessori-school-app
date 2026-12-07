@@ -10,19 +10,22 @@
 // Never touched: fee records (the law requires them), people, consent records, the audit log, staff signatures (staff
 // data, not a child's: kept until replaced or removed; RETENTION_COVERAGE says where every collection stands).
 // A child who left without a leaving date (import, Phase 2 data) is never due: listed as leftWithoutDate.
+// Admissions enquiries (schema v8) follow a fixed rule, not a school setting: closed as declined or withdrawn 30 days ago,
+// or untouched for 12 months (src/domain/admissions.js enquiriesDue); plan.enquiries, outside the per-child categories.
 
 import { fail } from './ids.js';
 import { isISODate, compareISO, daysInMonth } from './dates.js';
 import { appendAudit } from './audit.js';
 import { RETENTION_KEYS } from '../store/schema.js';
 import { LIVE_STATUSES, TERMINAL_STATUSES, RETENTION_REASON } from './photos.js';
+import { enquiriesDue } from './admissions.js';
 
 export const RETENTION_MAX_MONTHS = 240;
 export const CATEGORIES = { photos: 'photosMonthsAfterLeaving', observations: 'observationsMonthsAfterLeaving', diary: 'diaryMonthsAfterLeaving',
   attendance: 'attendanceMonthsAfterLeaving', messages: 'messagesMonthsAfterLeaving' };
 /** Collections whose rows a retention purge may delete (the server's persist allow-list matches). */
 export const PURGEABLE = ['observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'evaluations', 'attendance', 'messages', 'leaveRequests', 'pickups', 'pickupContacts', 'ptmSlots',
-  'medAuthorisations', 'medDoses'];
+  'medAuthorisations', 'medDoses', 'enquiries'];
 /** Where each collection added after Phase 3 stands under retention: a category (deleted after a child leaves) or why it is kept. */
 export const RETENTION_COVERAGE = {
   leaveRequests: 'attendance', pickupContacts: 'attendance', pickups: 'attendance',
@@ -33,6 +36,8 @@ export const RETENTION_COVERAGE = {
   noticeFiles: 'kept with their notice (school documents, no child data); staged files unused for 24 hours are removed by the nightly job',
   medAuthorisations: 'attendance', medDoses: 'attendance',
   staffDocuments: 'kept: staff data, not a child\'s; a removed row stays marked removed (owner decision pending on a period)',
+  enquiries: 'fixed rule: deleted 30 days after closing as declined or withdrawn, or after 12 months untouched; an admitted one keeps only the link',
+  inventoryItems: 'kept: school property, no personal data', inventoryMovements: 'kept: school property records, no personal data',
 };
 
 /** 'YYYY-MM-DD' + n months, the day clamped to the month's end (31-Jan + 1 → 28/29-Feb). */
@@ -102,7 +107,8 @@ export function retentionPlan(db, today) {
     }
     categories[cat] = { months, students, expire, deletes, due: expire.length + Object.values(deletes).reduce((s, l) => s + l.length, 0) };
   }
-  return { asOf: today, leftWithoutDate, categories };
+  const enq = enquiriesDue(db, today, addMonths);
+  return { asOf: today, leftWithoutDate, categories, enquiries: { deletes: enq.length ? { enquiries: enq } : {}, due: enq.length } };
 }
 
 const rowKey = (c, x) => (c === 'attendance' ? `${x.date}|${x.studentId}` : x.id);
@@ -115,7 +121,7 @@ export function purgeRetention(db, request = {}, ctx) {
   const plan = retentionPlan(db, ctx.today);
   const dueExpire = new Set(Object.values(plan.categories).flatMap(c => c.expire));
   const dueDelete = {};
-  for (const c of Object.values(plan.categories)) for (const [col, keys] of Object.entries(c.deletes)) for (const k of keys) (dueDelete[col] ||= new Set()).add(k);
+  for (const c of [...Object.values(plan.categories), plan.enquiries]) for (const [col, keys] of Object.entries(c.deletes)) for (const k of keys) (dueDelete[col] ||= new Set()).add(k);
   const reqExpire = [...new Set(Array.isArray(request.expire) ? request.expire : [])];
   const reqDeletes = request.deletes && typeof request.deletes === 'object' ? request.deletes : {};
   for (const col of Object.keys(reqDeletes)) if (!PURGEABLE.includes(col)) fail('NOT_ALLOWED', `Retention never deletes ${col}`);

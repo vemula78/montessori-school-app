@@ -52,6 +52,8 @@ import { slotsFor } from '../domain/ptm.js';
 import { leaveBalances, staffAwayOn, approvalRule, countLeaveDays } from '../domain/hr.js';
 import * as MD from '../domain/medication.js';
 import * as SD from '../domain/staff-docs.js';
+import * as AM from '../domain/admissions.js';
+import * as INV from '../domain/inventory.js';
 import { totp, verifyTotp, randomSecret, otpauthUri, secondsLeft } from './totp.js';
 
 export { buildPersonas };
@@ -518,6 +520,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     markRead: cmd('diary.markRead'),
     /** acknowledge(entryId) — a parent's "I will send it" on a 'needs' entry. */
     acknowledge: cmd('diary.acknowledge'),
+    /** markReceived(entryId) — staff: what a "please send" entry asked for arrived (once); the parent reads "Received by the school". */
+    markReceived: cmd('diary.markReceived'),
     /** removeMany(entryIds) → {removed, ids}: several entries at once (a whole-class entry), all or none. */
     removeMany: cmd('diary.removeMany'),
     /** markReadMany(ids): a parent's read receipts for one day, sent after the page is painted (the real app reloads once). */
@@ -885,8 +889,98 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     remove: cmd('staffDocs.remove'),
   };
 
+  // ---- admissions enquiries (slice 'admissions', schema v8): the office only (the principal and the accountant), as RLS (0014).
+  const OFFICE = ['admin', 'accountant'];
+  const enquiryRow = (d, t) => e => ({ ...e, statusLabel: AM.statusLabel(e.status), sourceLabel: AM.sourceLabel(e.source), programName: byId(d.programs, e.programId)?.name ?? '—',
+    studentName: e.studentId ? fullName(byId(d.students, e.studentId)) : null, ageDays: e.enquiredOn ? diffDays(e.enquiredOn, t) : null,
+    activity: (e.activity || []).map(a => ({ ...a, byName: fullName(byId(d.staff, a.by)) })) });
+  const admissions = {
+    statuses: op(() => { allow(...OFFICE); return AM.ENQUIRY_STATUSES; }),
+    sources: op(() => { allow(...OFFICE); return AM.ENQUIRY_SOURCES; }),
+    activityKinds: op(() => { allow(...OFFICE); return AM.ACTIVITY_KINDS; }),
+    /** keepNote() → the "what we keep and for how long" text to read out to an enquirer. */
+    keepNote: op(() => { allow(...OFFICE); return AM.KEEP_NOTE; }),
+    /** list({status?, programId?, startMonth?}) → enquiries, newest first ('open' = every open status). */
+    list: op((q = {}) => {
+      allow(...OFFICE); const d = db(), t = today(); const { status, programId, startMonth } = q || {};
+      return d.enquiries.filter(e => (!status || (status === 'open' ? AM.OPEN_STATUSES.includes(e.status) : e.status === status))
+        && (!programId || e.programId === programId) && (!startMonth || e.startMonth === startMonth))
+        .sort((a, b) => (a.enquiredOn < b.enquiredOn ? 1 : a.enquiredOn > b.enquiredOn ? -1 : a.createdAt < b.createdAt ? 1 : -1)).map(enquiryRow(d, t));
+    }),
+    get: op(id => {
+      allow(...OFFICE); const d = db();
+      const e = byId(d.enquiries, id);
+      if (!e) throw new ApiError('NOT_FOUND', 'Enquiry not found');
+      return enquiryRow(d, today())(e);
+    }),
+    /** waitlist({programId, startMonth?}) → [{position, …enquiry}] by enquiry date. */
+    waitlist: op(({ programId, startMonth } = {}) => { allow(...OFFICE); const d = db(), t = today(); return AM.waitlist(d, programId, startMonth || null).map(e => ({ ...enquiryRow(d, t)(e), position: e.position })); }),
+    /** seats() → per programme {programId, name, capacity, active, offered, waitlisted, free}. */
+    seats: op(() => { allow(...OFFICE); return AM.seats(db()); }),
+    /** attention() → {visitsToday, notContacted, total} (home: Needs attention). */
+    attention: op(() => { allow(...OFFICE); return AM.enquiryAttention(db(), today()); }),
+    /** admitDraft(id) → the fields of people.addStudent filled from the enquiry (the principal adds the rest). */
+    admitDraft: op(id => {
+      allow('admin'); const e = byId(db().enquiries, id);
+      if (!e) throw new ApiError('NOT_FOUND', 'Enquiry not found');
+      return { firstName: e.childFirstName, lastName: '', dob: e.childDob || '', program: e.programId, guardian1Name: e.enquirerName, guardian1Relation: e.relationship,
+        guardian1Phone: e.phone, guardian1Email: e.email, admissionNo: '' };
+    }),
+    save: cmd('admissions.save'),
+    addActivity: cmd('admissions.addActivity'),
+    setStatus: cmd('admissions.setStatus'),
+    /**
+     * admit(id, childFields) → {student, enquiry}: the existing people.addStudent adds the child and guardian (its own checks),
+     * then admissions.markAdmitted links the enquiry and blanks its details. If the link fails, link(id, studentId) retries it.
+     */
+    admit: op(async (id, fields) => {
+      allow('admin');
+      const added = await cmd('people.addStudent')(fields || {});
+      const enquiry = await cmd('admissions.markAdmitted')(id, added.student.id);
+      return { student: added.student, enquiry };
+    }),
+    link: cmd('admissions.markAdmitted'),
+  };
+
+  // ---- inventory (slice 'inventory', schema v8): the principal all; a teacher their programmes' items and the whole school's;
+  // the accountant reads; drivers and parents nothing (RLS, 0014).
+  const invSee = () => { const p = allow('admin', 'teacher', 'accountant'); return p; };
+  const invItems = (d, p) => d.inventoryItems.filter(i => p.role !== 'teacher' || !i.programId || p.programIds.includes(i.programId));
+  const invRow = (d, p) => i => ({ ...i, kindLabel: INV.kindLabel(i.kind), conditionLabel: INV.conditionLabel(i.condition), programName: i.programId ? byId(d.programs, i.programId)?.name ?? '—' : 'Whole school',
+    lowStock: INV.isLowStock(i), needsRepair: INV.needsRepair(i), canRecord: INV.teacherMayUse(p, i) && i.status === 'active', canEdit: p.role === 'admin' });
+  const inventory = {
+    kinds: op(() => { invSee(); return INV.ITEM_KINDS; }),
+    conditions: op(() => { invSee(); return INV.CONDITIONS; }),
+    /** list({filter?:'all'|'low'|'repair', programId?, kind?}) → {rows, counts:{all, low, repair}} (active items, by name). */
+    list: op((q = {}) => {
+      const p = invSee(); const d = db(); const { filter = 'all', programId, kind } = q || {};
+      const all = invItems(d, p).filter(i => i.status === 'active' && (!programId || (programId === 'school' ? !i.programId : i.programId === programId)) && (!kind || i.kind === kind))
+        .map(invRow(d, p)).sort((a, b) => a.name.localeCompare(b.name));
+      const counts = { all: all.length, low: all.filter(i => i.lowStock).length, repair: all.filter(i => i.needsRepair).length };
+      return { rows: filter === 'low' ? all.filter(i => i.lowStock) : filter === 'repair' ? all.filter(i => i.needsRepair) : all, counts };
+    }),
+    /** item(id) → the item with its movements (newest first). */
+    item: op(id => {
+      const p = invSee(); const d = db();
+      const i = invItems(d, p).find(x => x.id === id);
+      if (!i) throw new ApiError('NOT_FOUND', 'Item not found');
+      return { ...invRow(d, p)(i), movements: d.inventoryMovements.filter(m => m.itemId === id).map(m => ({ ...m, label: m.kind === 'check' ? INV.MOVEMENT_LABELS.check : INV.MOVEMENT_LABELS[m.reason],
+        byName: fullName(byId(d.staff, m.by)) })).sort((a, b) => (`${a.date} ${a.at}` < `${b.date} ${b.at}` ? 1 : -1)) };
+    }),
+    /** attention() → {low, repair, total} — principal (home: Needs attention). */
+    attention: op(() => {
+      allow('admin'); const items = db().inventoryItems;
+      const low = items.filter(INV.isLowStock).length, repair = items.filter(INV.needsRepair).length;
+      return { low, repair, total: low + repair };
+    }),
+    saveItem: cmd('inventory.saveItem'),
+    retire: cmd('inventory.retire'),
+    /** record({itemId, kind:'in'|'out'|'check', reason?, quantity?, condition?, date?, note?}) — the principal or the item's teacher. */
+    record: cmd('inventory.record'),
+  };
+
   return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
-    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, admissions, inventory, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1451,7 +1545,8 @@ export function createApi(opts = {}) {
     retentionPreview: op(() => {
       allowP(me(), 'admin');
       const plan = retentionPlan(db(), today());
-      return { asOf: plan.asOf, leftWithoutDate: plan.leftWithoutDate, categories: Object.fromEntries(Object.entries(plan.categories).map(([k, c]) => [k, { months: c.months, students: c.students.length, due: c.due }])) };
+      return { asOf: plan.asOf, leftWithoutDate: plan.leftWithoutDate, categories: Object.fromEntries(Object.entries(plan.categories).map(([k, c]) => [k, { months: c.months, students: c.students.length, due: c.due }])),
+        enquiries: { due: plan.enquiries.due } };
     }),
   };
 
@@ -1478,7 +1573,7 @@ export function createApi(opts = {}) {
     session, people, setup: surface.setup, notices, threads, calendar, transport, fees, attendance, diary, care: surface.care, audit, admin,
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
-    medication: surface.medication, staffDocs: surface.staffDocs,
+    medication: surface.medication, staffDocs: surface.staffDocs, admissions: surface.admissions, inventory: surface.inventory,
     /** test hook */
     _storage: () => storage,
   };

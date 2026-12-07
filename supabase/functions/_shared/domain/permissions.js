@@ -156,6 +156,12 @@ export const PERMISSIONS = {
       js: { kind: 'read', name: 'ownStaffDocuments' }, sql: "select count(*) from public.staff_documents where staff_id = coalesce(app.my_staff_id(), '')" },
     { key: 'staff_documents_others', label: "Other staff members' documents", allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'read', name: 'otherStaffDocuments' }, sql: "select count(*) from public.staff_documents where staff_id <> coalesce(app.my_staff_id(), '')" },
+    { key: 'admissions_enquiries', label: 'Admissions enquiries (enquirer name, phone, child)', allow: row(Y, N, N, Y, N, N, N),
+      js: { kind: 'read', name: 'enquiries' }, sql: 'select count(*) from public.enquiries' },
+    { key: 'inventory_own', label: 'Inventory: own programme and whole-school items, with their movements', allow: row(Y, N, Y, Y, N, N, N),
+      js: { kind: 'read', name: 'inventoryOwn' }, sql: "select count(*) from public.inventory_movements m join public.inventory_items i on i.id = m.item_id where i.program_id is null or i.program_id = 'prog-primary-a'" },
+    { key: 'inventory_other_programmes', label: "Inventory of other programmes", allow: row(Y, N, N, Y, N, N, N),
+      js: { kind: 'read', name: 'inventoryOthers' }, sql: "select count(*) from public.inventory_items where program_id is not null and program_id <> 'prog-primary-a'" },
     { key: 'curriculum', label: 'Curriculum', allow: row(Y, N, Y, N, N, N, N),
       js: { kind: 'read', name: 'curriculum' }, sql: 'select count(*) from public.presentations' },
     { key: 'bus_positions', label: 'Bus trips and positions', allow: row(Y, N, N, Y, Y, Y, N),
@@ -171,6 +177,14 @@ export const PERMISSIONS = {
       js: { kind: 'command', name: 'medication.recordDose', args: [{ authId: 'med-matrix-1' }] }, sql: null },
     { key: 'keep_staff_documents', label: 'Add, change or remove staff documents', allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'command', name: 'staffDocs.save', args: [{}] }, sql: null },
+    { key: 'record_enquiry', label: 'Record an admissions enquiry', allow: row(Y, N, N, Y, N, N, N),
+      js: { kind: 'command', name: 'admissions.save', args: [{}] }, sql: null },
+    { key: 'keep_inventory', label: 'Add or change inventory items', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'inventory.saveItem', args: [{}] }, sql: null },
+    { key: 'record_inventory_movement', label: 'Record stock in/out or a condition check (a whole-school item)', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'inventory.record', args: [{ itemId: '$schoolItem' }] }, sql: null },
+    { key: 'please_send_received', label: 'Mark a "please send" request received (a Primary A child)', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'diary.markReceived', args: ['$needsEntry'] }, sql: null },
     { key: 'record_payment', label: 'Record a payment', allow: row(Y, N, N, Y, N, N, N),
       js: { kind: 'command', name: 'fees.recordPayment', args: [{ studentId: 'stu-03', amountPaise: 100, mode: 'cash', paidOn: TODAY }] }, sql: null },
     { key: 'school_notice', label: 'Send a school-wide notice', allow: row(Y, N, N, N, N, N, N),
@@ -260,6 +274,12 @@ const READS = {
   medDoses: (db, p) => anyOf(db.medDoses, r => learner(p, r.studentId)),
   ownStaffDocuments: (db, p) => ['admin', 'teacher', 'accountant', 'driver'].includes(p.role) && anyOf(db.staffDocuments, d => d.staffId === p.staffId),
   otherStaffDocuments: (db, p) => p.role === 'admin' && anyOf(db.staffDocuments, d => d.staffId !== p.staffId),
+  // schema v8 (0014): enquiries the office only; inventory the principal and accountant all, a teacher their programmes' and the school's
+  enquiries: (db, p) => STAFF_SEES_ALL.includes(p.role) && db.enquiries.length > 0,
+  inventoryOwn: (db, p) => anyOf(db.inventoryMovements, m => { const i = byId(db.inventoryItems, m.itemId); return i && (!i.programId || i.programId === 'prog-primary-a')
+    && (STAFF_SEES_ALL.includes(p.role) || (p.role === 'teacher' && (!i.programId || p.programIds.includes(i.programId)))); }),
+  inventoryOthers: (db, p) => anyOf(db.inventoryItems, i => i.programId && i.programId !== 'prog-primary-a'
+    && (STAFF_SEES_ALL.includes(p.role) || (p.role === 'teacher' && p.programIds.includes(i.programId)))),
   curriculum: (db, p) => ['admin', 'teacher'].includes(p.role) && db.presentations.length > 0,
   busPositions: (db, p) => anyOf(db.trips, t => (t.positions || []).length > 0 && (STAFF_SEES_ALL.includes(p.role)
     || (p.role === 'driver' && anyOf(db.routes, r => r.id === t.routeId && (r.driverId === p.staffId || r.attendantId === p.staffId)))
@@ -267,7 +287,13 @@ const READS = {
       && anyOf(db.consents, c => c.guardianId === p.guardianId && c.studentId === s.id && c.purpose === 'bus_live' && c.version === CONSENT_VERSION && !c.withdrawnAt))))),
 };
 
-const fill = (v, today) => (v === TODAY ? today : Array.isArray(v) ? v.map(x => fill(x, today)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, today)])) : v);
+// placeholders filled from the seed: a whole-school inventory item, a "please send" entry of a Primary A child
+const PICKS = {
+  $schoolItem: db => db.inventoryItems.find(i => !i.programId && i.status === 'active')?.id ?? 'inv-none',
+  $needsEntry: db => db.diaryEntries.find(e => e.type === 'needs' && byId(db.students, e.studentId)?.programId === 'prog-primary-a')?.id ?? 'dia-none',
+};
+const fill = (v, today, db) => (v === TODAY ? today : typeof v === 'string' && PICKS[v] ? PICKS[v](db) : Array.isArray(v) ? v.map(x => fill(x, today, db))
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, today, db)])) : v);
 
 /**
  * Would this actor be allowed this capability, in JS? The server's order: the two-step rule, the persona from the link,
@@ -289,7 +315,7 @@ export function evaluateJs(db, actorKey, capKey, { now, today, policyRequired = 
   }
   if (cap.js.kind === 'read') return READS[cap.js.name](db, p, { signInEvents, today });
   try {
-    COMMANDS[cap.js.name].authorize(p, db, fill(cap.js.args, today), { ...ctxFor(p, now, today), userId: a.userId });
+    COMMANDS[cap.js.name].authorize(p, db, fill(cap.js.args, today, db), { ...ctxFor(p, now, today), userId: a.userId });
     return true;
   } catch (e) {
     if (e && (e.code === 'NOT_ALLOWED' || e.code === 'NOT_FOUND')) return false;

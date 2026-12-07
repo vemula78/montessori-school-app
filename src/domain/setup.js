@@ -64,7 +64,7 @@ function syncMirrors(db, programIds) {
 
 /** saveProgram({id?, name, ageRange?, teacherIds?}) — add a class, or edit one (name, age range, teachers). */
 export function saveProgram(db, input, ctx) {
-  only(input, ['id', 'name', 'ageRange', 'teacherIds']);
+  only(input, ['id', 'name', 'ageRange', 'teacherIds', 'capacity']);
   const p = input.id ? byId(db.programs, input.id) : null;
   if (input.id && !p) fail('NOT_FOUND', 'Class not found');
   const name = 'name' in input || !p ? str(input.name, 'The class name', 60, true) : p.name;
@@ -78,15 +78,24 @@ export function saveProgram(db, input, ctx) {
     if (!isOpen(s)) fail('VALIDATION', `${fullName(s)} is no longer on the staff`);
   }
   if (p && !isOpen(p) && teacherIds.length) fail('VALIDATION', 'Reopen the class before giving it teachers');
+  // schema v8: seats for admissions (a whole number, or null = not set); kept as it was when not given
+  let capacity = p?.capacity ?? null;
+  if ('capacity' in input) {
+    const c = input.capacity === '' || input.capacity === undefined ? null : typeof input.capacity === 'string' ? Number(input.capacity) : input.capacity;
+    if (c !== null && !(Number.isSafeInteger(c) && c >= 1 && c <= 500)) fail('VALIDATION', 'The number of seats must be a whole number from 1 to 500, or blank');
+    capacity = c;
+  }
   const changes = [];
   let prog = p;
   if (!prog) {
-    prog = { id: newId('prg'), name, ageRange, teacherIds: [] };
+    prog = { id: newId('prg'), name, ageRange, teacherIds: [], ...(capacity !== null ? { capacity } : {}) };
     db.programs.push(prog);
   } else {
     if (prog.name !== name) changes.push('name');
     if ((prog.ageRange ?? '') !== ageRange) changes.push('age range');
+    if ((prog.capacity ?? null) !== capacity) changes.push(`seats ${prog.capacity ?? 'unset'} → ${capacity ?? 'unset'}`);
     Object.assign(prog, { name, ageRange });
+    if ('capacity' in input) prog.capacity = capacity;
   }
   const moved = setTeachers(db, prog, teacherIds);
   if (moved) changes.push(`teachers ${moved}`);

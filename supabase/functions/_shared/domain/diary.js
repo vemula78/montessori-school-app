@@ -142,6 +142,19 @@ export function acknowledgeNeed(db, entryId, ctx) {
   return e;
 }
 
+/**
+ * Staff record that what a 'needs' entry asked for arrived at school (schema v8): receivedAt / receivedBy, once; the
+ * parent then reads "Received by the school". Independent of the parent's answer (a family may send it without tapping).
+ */
+export function markNeedReceived(db, entryId, ctx) {
+  const e = mustGet(db, 'diaryEntries', entryId, 'Diary entry');
+  if (e.type !== 'needs') fail('VALIDATION', 'Only a "please send" entry is marked received');
+  if (e.receivedAt) fail('VALIDATION', 'This was already marked received');
+  Object.assign(e, { receivedAt: ctx.now, receivedBy: ctx.actor.id });
+  appendAudit(db, ctx, { entity: 'diaryEntry', entityId: e.id, action: 'received', summary: `"please send" for ${e.studentId} (${e.date}) received` });
+  return e;
+}
+
 export function markDiaryRead(db, entryId, ctx) {
   const e = mustGet(db, 'diaryEntries', entryId, 'Diary entry');
   if (!e.parentReadAt) e.parentReadAt = ctx.now;
