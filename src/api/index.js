@@ -1581,6 +1581,11 @@ export function createApi(opts = {}) {
     getDb() { return storage ? storage.db : null; },
     /** Real app: refetch the server snapshot. Demo: nothing to fetch. */
     refresh: op(() => undefined),
+    /** Real app: the offline register queue (remote.js). Demo: writes are local and never offline, so always empty. */
+    sync: {
+      pending: op(() => []), failed: op(() => []), discard: op(() => false), unsent: op(() => 0),
+      sendNow: op(() => ({ sent: 0, refused: 0, waiting: 0, droppedOtherUser: 0 })),
+    },
     session, people, setup: surface.setup, notices, threads, calendar, transport, fees, attendance, diary, care: surface.care, audit, admin,
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,

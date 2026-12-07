@@ -1,6 +1,6 @@
 // Daily attendance for one programme. Non-working days are refused by the api (single source of truth).
 import { todayISO, addDays, isISODate } from '../../domain/dates.js';
-import { esc, empty, pageHead, fdate, ftime, fullName, options, attempt, indexBy, toast, notifyQuota, DASH } from '../components.js';
+import { esc, empty, pageHead, fdate, ftime, fullName, options, attempt, indexBy, toast, notifyQuota, confirmDialog, badge, DASH } from '../components.js';
 import { loadAlerts, alertsUnavailable, healthBadge, wireHealthBadges } from '../health-alerts.js';
 
 // the buttons show the whole word (letters alone were cryptic during roll call on a phone); on a phone they sit under the name
@@ -31,6 +31,11 @@ function standingMarks(t) {
 }
 
 const unsavedText = (n) =>(n ? `${n} unsaved mark${n === 1 ? '' : 's'}` : '');
+// the real app keeps a register it could not send on this phone (api.sync) and sends it when the connection is back
+const WAITING = 'Saved on this phone — waiting to send';
+const STATUS_LABEL = Object.fromEntries(OPTS.map(([v, , l]) => [v, l]));
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const syncKey = (pending, failed) => `${pending.map((x) => x.id).join('|')}/${failed.map((x) => x.id).join('|')}`;
 
 export async function render(ctx) {
   const { api, db, persona, query } = ctx;
@@ -43,13 +48,19 @@ export async function render(ctx) {
   const earliest = api.mode === 'supabase' ? addDays(today, -SNAPSHOT_DAYS) : null;
   const tooOld = earliest !== null && date < earliest;
 
-  const [rows, working, leave, trips, alerts] = await Promise.all([
+  const [rows, working, leave, trips, alerts, pending, failed] = await Promise.all([
     api.attendance.forDate(date, programId),
     api.calendar.isWorkingDay(date, programId),
     api.care.leave({ programId, from: date }).catch(() => []),
     api.transport.trips({ date }).catch(() => []), // the children's morning bus boarding, where this user may see it
     loadAlerts(api, programId),
+    api.sync.pending().catch(() => []),
+    api.sync.failed().catch(() => []),
   ]);
+  // marks of this day waiting on this phone, in queue order (a later one for the same child wins)
+  const queued = new Map();
+  for (const item of pending) if (item.date === date) for (const m of item.marks) queued.set(m.studentId, m.status);
+  const waitingMarks = pending.reduce((n, x) => n + x.marks.length, 0);
   // absences parents reported: shown above the register; an unmarked child on one is pre-ticked "On leave" (not saved)
   const reported = leave.filter((r) => r.status === 'active');
   const leaveToday = new Map(reported.filter((r) => r.fromDate <= date && date <= r.toDate).map((r) => [r.studentId, r]));
@@ -95,6 +106,12 @@ export async function render(ctx) {
     ${reported.length ? `<div class="card stack" style="margin-bottom:12px"><h2 style="margin:0">Absences reported by parents</h2><ul class="list">${reported.map((r) => `<li><div class="row between"><div><div class="item-title">${esc(fullName(stu.get(r.studentId)))}</div>
       <small>${fdate(r.fromDate)}${r.toDate !== r.fromDate ? ` to ${fdate(r.toDate)}` : ''}${r.reason ? ` &middot; ${esc(r.reason)}` : ''}</small></div>
       ${r.seenAt ? '<span class="badge ok">Seen</span>' : `<button class="btn sm" data-seen="${esc(r.id)}">Mark seen</button>`}</div></li>`).join('')}</ul></div>` : ''}
+    ${waitingMarks ? `<div class="banner warn" role="status"><strong>${esc(plural(waitingMarks, 'mark'))} saved on this phone</strong>, waiting to send to the school. They go by themselves when the connection is back.
+      <div class="row" style="margin-top:6px"><button class="btn sm" id="a-sendnow">Send now</button></div></div>` : ''}
+    ${failed.length ? `<div class="card stack" style="margin-bottom:12px"><h2 style="margin:0">Could not send</h2><p class="muted" style="margin:0">The school did not accept these marks, so they are not recorded. Mark the children again, then discard.</p>
+      <ul class="list">${failed.map((f) => `<li><div class="row between"><div><div class="item-title">${esc(fdate(f.date))}</div>
+      <small>${f.marks.map((m) => `${esc(stu.get(m.studentId) ? fullName(stu.get(m.studentId)) : 'A child')}: ${esc(STATUS_LABEL[m.status] || m.status)}`).join(', ')}</small><br><small class="err">${esc(f.reason)}</small></div>
+      <button class="btn sm" data-discard="${esc(f.id)}">Discard</button></div></li>`).join('')}</ul></div>` : ''}
     ${alertsUnavailable(alerts)}${tooOld ? `<div class="banner warn"><strong>Older days are not loaded in the app.</strong> The register for ${fdate(date)} is in the attendance report and the data export; it cannot be changed here.</div>` : ''}
     ${working ? '' : `<div class="banner warn"><strong>${esc(reason)}.</strong> This is not a working day, so attendance cannot be saved.
       <div class="row" style="margin-top:6px"><button class="btn sm" id="a-lastwork">Go to previous working day</button></div></div>`}
@@ -105,15 +122,17 @@ export async function render(ctx) {
         const sm = summaries.get(r.studentId);
         const lv = leaveToday.get(r.studentId);
         const bus = boarded.get(r.studentId);
-        // saved status first, then this device's unsaved mark, then the morning bus, then a parent-reported absence
-        const pick = r.status || (OPTS.some(([v]) => v === draft[r.studentId]) ? draft[r.studentId] : null) || (bus ? 'present' : null) || (lv ? 'leave' : null);
+        // a mark waiting on this phone first, then the saved status, then this device's unsaved mark, then the morning
+        // bus, then a parent-reported absence
+        const q = queued.get(r.studentId);
+        const pick = q || r.status || (OPTS.some(([v]) => v === draft[r.studentId]) ? draft[r.studentId] : null) || (bus ? 'present' : null) || (lv ? 'leave' : null);
         const busNote = bus ? `<br><small${r.status === 'absent' || r.status === 'leave' ? ' class="badge bad"' : ''}><strong>Came by bus</strong> ${ftime(bus)}${r.status === 'absent' || r.status === 'leave' ? ' but marked away: check where the child is' : ''}</small>` : '';
-        return `<div class="att-row"><div><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(r.studentId))}</div><small>last 14 days: ${sc(sm, 'present')} present, ${sc(sm, 'absent')} absent</small>${busNote}${lv ? `<br><small><strong>Absence reported</strong>${lv.reason ? `: ${esc(lv.reason)}` : ''}${r.status ? '' : ' (pre-ticked; save to record)'}</small>` : ''}</div>
+        return `<div class="att-row"><div><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(r.studentId))}</div><small>last 14 days: ${sc(sm, 'present')} present, ${sc(sm, 'absent')} absent</small>${busNote}${lv ? `<br><small><strong>Absence reported</strong>${lv.reason ? `: ${esc(lv.reason)}` : ''}${r.status ? '' : ' (pre-ticked; save to record)'}</small>` : ''}${q ? `<br>${badge(WAITING, 'warn')}` : ''}</div>
           <div class="att-opts" role="radiogroup" aria-label="Attendance for ${esc(fullName(s))}">${OPTS.map(([val, cls, label]) => `<label><input type="radio" name="st-${esc(r.studentId)}" value="${esc(val)}"${pick === val ? ' checked' : ''}><span class="${esc(cls)}">${esc(label)}</span></label>`).join('')}</div></div>`;
       }).join('')}
     </div>
     <div class="sticky-actions row"><button type="button" class="btn" id="a-allp">Mark the rest present</button><button type="submit" class="btn primary">Save attendance</button>
-      <small id="a-unsaved" role="status">${unsavedText(rows.filter((r) => { const v = draft[r.studentId]; return v && v !== r.status; }).length)}</small></div></fieldset></form>` : empty('No children in this programme')}`;
+      <small id="a-unsaved" role="status">${unsavedText(rows.filter((r) => { const v = draft[r.studentId]; return v && v !== (queued.get(r.studentId) || r.status); }).length)}</small></div></fieldset></form>` : empty('No children in this programme')}`;
 
   const go = (patch) => ctx.setQuery({ program: programId, date, ...patch });
   ctx.el.querySelector('#a-prog')?.addEventListener('change', (e) => go({ program: e.target.value }));
@@ -127,7 +146,7 @@ export async function render(ctx) {
   // what is ticked now and differs from the saved register: kept as this device's draft until saved
   const syncDraft = () => {
     const marks = {};
-    for (const r of rows) { const v = checkedOf(r.studentId); if (v && v !== r.status) marks[r.studentId] = v; }
+    for (const r of rows) { const v = checkedOf(r.studentId); if (v && v !== (queued.get(r.studentId) || r.status)) marks[r.studentId] = v; }
     saveDraft(draftKey, marks, today);
     ctx.el.querySelector('#a-unsaved').textContent = unsavedText(Object.keys(marks).length);
   };
@@ -144,14 +163,31 @@ export async function render(ctx) {
   ctx.el.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-seen]');
     if (b && (await attempt(() => api.care.markLeaveSeen(b.dataset.seen), 'Marked seen')).ok) ctx.rerender();
+    const d = e.target.closest('[data-discard]');
+    if (d && await confirmDialog('Discard these marks?', 'They were not recorded by the school and will be deleted from this phone.', { okLabel: 'Discard', kind: 'danger' })
+      && (await attempt(() => api.sync.discard(d.dataset.discard), 'Discarded')).ok) ctx.rerender();
+  });
+  ctx.el.querySelector('#a-sendnow')?.addEventListener('click', async () => {
+    const r = await attempt(() => api.sync.sendNow());
+    if (!r.ok) return;
+    const { sent, refused, waiting } = r.value;
+    toast(waiting ? `Still no connection: ${plural(waiting, 'register')} waiting` : `Sent ${plural(sent, 'register')}${refused ? `; ${refused} could not be sent` : ''}`, waiting || refused ? 'bad' : undefined);
+    ctx.rerender();
+  });
+  // the queue was sent (connection back, tab visible again) or changed in another tab: draw the register again
+  const shownSync = syncKey(pending, failed);
+  ctx.onChange(async () => {
+    try { if (syncKey(await api.sync.pending(), await api.sync.failed()) !== shownSync) ctx.rerender(); } catch { /* the next change tries again */ }
   });
   ctx.el.querySelector('#a-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const marks = rows.map((r) => ({ studentId: r.studentId, status: e.target.querySelector(`input[name="st-${CSS.escape(r.studentId)}"]:checked`)?.value })).filter((x) => x.status);
     if (!marks.length) { toast('Choose a status for at least one child', 'bad'); return; }
-    const ok = await attempt(() => api.attendance.mark(date, marks), `Saved ${marks.length} record${marks.length === 1 ? '' : 's'}`);
+    const ok = await attempt(() => api.attendance.mark(date, marks));
     if (!ok.ok) return;
     saveDraft(draftKey, {}, today);
+    if (ok.value && ok.value.queued) { toast(`${WAITING}: the school gets ${plural(marks.length, 'mark')} when the connection is back`); ctx.rerender(); return; }
+    toast(`Saved ${marks.length} record${marks.length === 1 ? '' : 's'}`);
     // the saved register shows the teacher has seen these reported absences
     const saved = new Set(marks.map((m) => m.studentId));
     for (const lv of leaveToday.values()) {

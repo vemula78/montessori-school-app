@@ -362,6 +362,22 @@ first child, and a failing source is named in a quiet note while the rest is sho
 view (`#/diary?view=week`): Monday to Saturday of the chosen week, one line per entry, each day linking to its Today page.
 Tests: `tests/w5-ui.test.mjs`.
 
+### Offline register (Phase 6A, real app, no schema)
+
+A register saved on patchy classroom data is not lost: when `attendance.mark` gets no answer twice (`OFFLINE`), the
+real app keeps it in the page's IndexedDB (`montessori.offline.v1`, `src/api/offline-queue.js`; never the service
+worker, which still stores no children's data) as `{requestId, name, args, queuedAt, by}`, where args are the date and
+`{studentId, status}` pairs only (any other field is dropped before the first attempt, so a resend is the same request).
+It is sent later with the same request id, in queue order, on the `online` event, when the tab becomes visible and on
+"Send now"; a new mark made while older ones wait goes behind them. A refusal (any coded error except `OFFLINE`) moves
+the item to "Could not send" with the server's reason, is never retried automatically and can be discarded; items
+queued under another sign-in are dropped, not sent. Sign-out deletes the queue and first asks, saying how many marks
+would be lost. Only `attendance.mark` is queued (`QUEUED_COMMANDS`): every other command, money included, keeps the
+retry-once-then-error behaviour. Screens reach it only through `api.sync` (`pending`, `failed`, `sendNow`, `discard`,
+`unsent`; always empty in the demo); the register marks waiting rows "Saved on this phone — waiting to send" under a
+banner with the count and "Send now". If IndexedDB is unavailable the queue lives in memory until the page closes.
+Tests: `tests/w6-offline.test.mjs`.
+
 ### Access model (RLS)
 
 `anon`: nothing. `authenticated`: SELECT only, by role — admin all; accountant all but health notes; teacher own
