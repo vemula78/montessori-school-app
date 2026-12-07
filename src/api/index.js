@@ -32,7 +32,7 @@ import { previewCurriculumCsv } from '../domain/curriculum.js';
 import { listPresentations } from '../domain/presentations.js';
 import { listObservations, learnerVisible } from '../domain/observations.js';
 import { progressState, progressHistory } from '../domain/progress.js';
-import { nextLessonsForChild } from '../domain/next-lessons.js';
+import { nextLessonsForChild, nextLessonsForClass } from '../domain/next-lessons.js';
 import { listReports, getReport } from '../domain/reports.js';
 import { photoView } from '../domain/photos.js';
 import { retentionPlan } from '../domain/retention.js';
@@ -675,10 +675,18 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   /** Read-only learning suggestions (staff of the child). */
   const learning = {
     /** nextLessons(studentId) → {ageMonths, areas:[{area, current, next, nextCount, later, laterCount, lastSeen, daysSince, notSeen}]} from the curriculum and the current progress. */
-    nextLessons: op(studentId => {
+    nextLessons: op((studentId, { notSeenDays } = {}) => {
       const p = allow('admin', 'teacher'); mustSee(p, studentId);
       const d = db();
-      return nextLessonsForChild({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { studentId }), student: byId(d.students, studentId), today: today() });
+      return nextLessonsForChild({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { studentId }), student: byId(d.students, studentId), today: today(), notSeenDays });
+    }),
+    /** nextLessonsForClass(programId) → {groups:[{area, presentation, studentIds}], notSeen:[{studentId, area, …}]} for the programme's active children. */
+    nextLessonsForClass: op((programId, { notSeenDays } = {}) => {
+      const p = allow('admin', 'teacher');
+      if (p.role === 'teacher' && !(p.programIds || []).includes(programId)) throw new ApiError('NOT_ALLOWED', 'Not your programme');
+      const d = db();
+      const students = d.students.filter(s => s.programId === programId && s.status === 'active');
+      return nextLessonsForClass({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { programId }), students, today: today(), notSeenDays });
     }),
   };
 

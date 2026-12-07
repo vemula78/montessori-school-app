@@ -2,11 +2,10 @@
 // built by src/domain/next-lessons.js from the curriculum and the current progress: per child, what they are working
 // on and what comes next in each area; per class, the children ready for the same next presentation (a small-group
 // lesson) and the children with no progress recorded in an area for a while. Recording uses the Progress tab's form.
-import { todayISO } from '../../domain/dates.js';
-import { nextLessonsForChild, nextLessonsForClass, NOT_SEEN_DAYS } from '../../domain/next-lessons.js';
 import { esc, empty, badge, fdate, fullName, options, DASH } from '../components.js';
 import { AREA_LABEL, STATUS_LABEL, STATUS_KIND } from '../learn-labels.js';
 
+const NOT_SEEN_DAYS = 30; // the default of src/domain/next-lessons.js
 const DAY_CHOICES = [14, NOT_SEEN_DAYS, 60];
 
 const ageText = (m) => (m === null ? 'date of birth not recorded, so age ranges are not applied' : `age ${Math.floor(m / 12)} yrs ${m % 12} mths`);
@@ -21,7 +20,6 @@ const sinceText = (a) => (a.lastSeen ? `last record ${fdate(a.lastSeen)} (${a.da
  */
 export async function renderNextLessons(ctx, host, { programId, students, recordForm }) {
   const { api, query } = ctx;
-  const today = todayISO();
   const days = DAY_CHOICES.includes(Number(query.days)) ? Number(query.days) : NOT_SEEN_DAYS;
   const studentId = students.find((s) => s.id === query.student)?.id || '';
   const [presentations, state] = await Promise.all([api.curriculum.list({}), api.progress.state({ programId })]);
@@ -43,7 +41,7 @@ export async function renderNextLessons(ctx, host, { programId, students, record
   const childLink = (id) => `<a class="chip" href="${esc(ctx.href('/learning', { tab: 'next', program: programId, student: id, days }))}">${esc(fullName(byStudent.get(id)))}</a>`;
 
   if (!studentId) {
-    const cls = nextLessonsForClass({ presentations, state, students, today, notSeenDays: days });
+    const cls = await api.learning.nextLessonsForClass(programId, { notSeenDays: days });
     host.innerHTML = `<div class="stack">${picker}
       <p class="muted" style="margin:0">Suggestions follow the curriculum's sequence in each area and each child's age. Choose a child to see more and record a lesson.</p>
       <h2 style="margin:0">Ready for a small-group lesson</h2>
@@ -62,7 +60,7 @@ export async function renderNextLessons(ctx, host, { programId, students, record
   }
 
   const s = byStudent.get(studentId);
-  const child = nextLessonsForChild({ presentations, state, student: s, today, notSeenDays: days });
+  const child = await api.learning.nextLessons(studentId, { notSeenDays: days });
   const cur = new Map(state.filter((x) => x.studentId === studentId).map((x) => [x.presentationId, x]));
   const presById = new Map(presentations.map((p) => [p.id, p]));
   const rec = (id, label = 'Record') => `<button class="btn${label === 'Record' ? ' primary' : ''}" data-rec="${esc(id)}">${esc(label)}</button>`;
