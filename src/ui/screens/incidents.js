@@ -7,7 +7,10 @@ import { esc, empty, pageHead, fdate, fdatetime, badge, options, formModal, atte
 
 const field = (label, inner, help = '') => `<label class="field"><span class="lbl">${esc(label)}</span>${inner}${help ? `<span class="help">${esc(help)}</span>` : ''}</label>`;
 const STATE = { unreviewed: ['Not yet reviewed', 'warn'], shared: ['Shared, not acknowledged', 'mute'], acknowledged: ['Acknowledged', 'ok'] };
-const stateBadge = (r) => badge(r.overdue ? 'Not acknowledged after 24 hours' : STATE[r.state][0], r.overdue ? 'bad' : STATE[r.state][1]);
+// the 24-hour flag is for the office; a parent sees a plain "please read" on their own unacknowledged report
+const stateBadge = (r, parent) => (parent
+  ? (r.state === 'acknowledged' ? badge('Acknowledged', 'ok') : badge('Please read', 'warn'))
+  : badge(r.overdue ? 'Not acknowledged after 24 hours' : STATE[r.state][0], r.overdue ? 'bad' : STATE[r.state][1]));
 
 async function recordForm(ctx) {
   const [kids, kinds, injuries, staff, warning] = await Promise.all([ctx.api.people.students(), ctx.api.incidents.kinds(), ctx.api.incidents.injuries(),
@@ -36,11 +39,11 @@ async function recordForm(ctx) {
   });
 }
 
-function reportHtml(r) {
+function reportHtml(r, parent) {
   const line = (l, v) => (v ? `<div><small class="lbl">${esc(l)}</small><div>${esc(v)}</div></div>` : '');
   return `<div class="card stack"><div class="row between"><div><div class="item-title">${esc(r.kindLabel)}: ${esc(r.studentName)}</div>
       <small>${esc(fdate(r.date))}, ${esc(r.time)} &middot; ${esc(r.where)} &middot; ${esc(r.programName)}</small></div>
-      <div class="row" style="gap:6px">${badge(r.injuryLabel, r.injury === 'none' ? 'mute' : 'warn')}${stateBadge(r)}</div></div>
+      <div class="row" style="gap:6px">${badge(r.injuryLabel, r.injury === 'none' ? 'mute' : 'warn')}${stateBadge(r, parent)}</div></div>
     ${line('What happened', r.what)}
     ${line('First aid', r.firstAid ? `${r.firstAid}${r.firstAidByName ? ` (by ${r.firstAidByName})` : ''}` : '')}
     ${line('Staff who saw it', (r.witnessNames || []).filter(Boolean).join(', '))}
@@ -60,7 +63,7 @@ export async function render(ctx) {
     parent ? '' : '<button class="btn primary" data-act="record">Record a report</button>')}
     ${parent ? '' : `<div class="seg" style="margin-bottom:12px">${[['', 'All'], ['unreviewed', 'Not yet reviewed'], ['shared', 'Not acknowledged'], ['acknowledged', 'Acknowledged']]
       .map(([k, l]) => `<a href="${esc(ctx.href('/incidents', { state: k || undefined }))}"${(ctx.query.state || '') === k ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</div>`}
-    <div class="stack">${shown.map(reportHtml).join('') || empty(parent ? 'No reports' : 'No reports yet', parent ? 'A report about your child shows here once the school shares it.' : '')}</div>`;
+    <div class="stack">${shown.map((r) => reportHtml(r, parent)).join('') || empty(parent ? 'No reports' : 'No reports yet', parent ? 'A report about your child shows here once the school shares it.' : '')}</div>`;
   ctx.el.addEventListener('click', async (e) => {
     if (e.target.closest('[data-act="record"]') && await recordForm(ctx)) { toast('Report recorded'); ctx.rerender(); }
     const rv = e.target.closest('[data-review]')?.dataset.review;

@@ -220,3 +220,15 @@ test('screen: the warning never to name another child; every value escaped; pare
   for (const f of ['src/ui/screens/incidents.js', 'src/domain/incidents.js']) assert.doesNotMatch(read(f), /wa\.me|whatsapp/i, f);
   assert.ok(read('src/ui/app.js').includes("pattern: '/incidents'"));
 });
+
+test('screen: the "not acknowledged after 24 hours" flag is for staff; the parent never sees it on their own report', async () => {
+  let t = NOW;
+  const api = await mkApi(() => t);
+  await as(api, TEACHER).record({ ...base, injury: 'bump' });
+  t = new Date(NOW.getTime() + 26 * 3600e3);
+  const mod = await import('../src/ui/screens/incidents.js');
+  assert.match(await draw(api, TEACHER, mod), /Not acknowledged after 24 hours/);
+  const parent = await draw(api, G02, mod);
+  assert.match(parent, /I have read this/);
+  assert.doesNotMatch(parent, /after 24 hours/);
+});
