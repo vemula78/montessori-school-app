@@ -131,11 +131,21 @@ export const PERMISSIONS = {
       js: { kind: 'read', name: 'paymentClaims' }, sql: 'select count(*) from public.payment_claims' },
     { key: 'ptm_bookings', label: 'Who booked which meeting slot', allow: row(Y, N, Y, N, N, N, N),
       js: { kind: 'read', name: 'ptmBookings' }, sql: 'select count(*) from public.ptm_bookings' },
+    { key: 'staff_leave_types', label: 'Staff leave types and allowances', allow: row(Y, N, Y, Y, Y, N, N),
+      js: { kind: 'read', name: 'leaveTypes' }, sql: 'select count(*) from public.leave_types' },
+    { key: 'staff_leave_others', label: "Other staff members' leave requests, with reasons", allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'read', name: 'otherStaffLeave' }, sql: "select count(*) from public.staff_leave_requests where staff_id <> coalesce(app.my_staff_id(), '')" },
+    { key: 'staff_leave_approved_days', label: 'Approved staff leave: dates and type only', allow: row(Y, N, N, Y, N, N, N),
+      js: { kind: 'read', name: 'approvedStaffLeaveDays' }, sql: "select count(*) from public.staff_leave_days where status = 'approved'" },
     { key: 'curriculum', label: 'Curriculum', allow: row(Y, N, Y, N, N, N, N),
       js: { kind: 'read', name: 'curriculum' }, sql: 'select count(*) from public.presentations' },
     { key: 'bus_positions', label: 'Bus trips and positions', allow: row(Y, N, N, Y, Y, Y, N),
       js: { kind: 'read', name: 'busPositions' }, sql: 'select count(*) from public.trip_positions' },
     // ---- actions (the command registry, as the server runs it)
+    { key: 'apply_staff_leave', label: 'Apply for their own leave', allow: row(Y, N, Y, Y, Y, N, N),
+      js: { kind: 'command', name: 'hr.applyLeave', args: [{}] }, sql: null },
+    { key: 'set_leave_types', label: 'Set leave types and adjust leave balances', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'hr.saveLeaveType', args: [{}] }, sql: null },
     { key: 'record_payment', label: 'Record a payment', allow: row(Y, N, N, Y, N, N, N),
       js: { kind: 'command', name: 'fees.recordPayment', args: [{ studentId: 'stu-03', amountPaise: 100, mode: 'cash', paidOn: TODAY }] }, sql: null },
     { key: 'school_notice', label: 'Send a school-wide notice', allow: row(Y, N, N, N, N, N, N),
@@ -216,6 +226,10 @@ const READS = {
   paymentClaims: (db, p) => anyOf(db.paymentClaims, c => STAFF_SEES_ALL.includes(p.role) || (p.role === 'parent' && p.studentIds.includes(c.studentId))),
   ptmBookings: (db, p) => anyOf(db.ptmSlots, x => x.booking && (p.role === 'admin' || (p.role === 'teacher' && p.programIds.includes(x.programId))
     || (p.role === 'parent' && p.studentIds.includes(x.booking.studentId)))),
+  // schema v6 (0012): staff leave. The principal reads all; other staff their own; the accountant approved dates of all
+  leaveTypes: (db, p) => ['admin', 'teacher', 'accountant', 'driver'].includes(p.role) && db.leaveTypes.length > 0,
+  otherStaffLeave: (db, p) => p.role === 'admin' && anyOf(db.staffLeaveRequests, r => r.staffId !== p.staffId),
+  approvedStaffLeaveDays: (db, p) => STAFF_SEES_ALL.includes(p.role) && anyOf(db.staffLeaveRequests, r => r.status === 'approved'),
   curriculum: (db, p) => ['admin', 'teacher'].includes(p.role) && db.presentations.length > 0,
   busPositions: (db, p) => anyOf(db.trips, t => (t.positions || []).length > 0 && (STAFF_SEES_ALL.includes(p.role)
     || (p.role === 'driver' && anyOf(db.routes, r => r.id === t.routeId && (r.driverId === p.staffId || r.attendantId === p.staffId)))

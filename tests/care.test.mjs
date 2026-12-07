@@ -219,13 +219,13 @@ import { SCHEMA_VERSION, COLLECTIONS, V5_COLLECTIONS, V5_SCHOOL_KEYS } from '../
 import { validateDb } from '../src/domain/validate.js';
 
 test('schema v4: migrate v3 → v4 adds the three care collections empty and changes nothing else; validate checks the new rows', () => {
-  assert.equal(SCHEMA_VERSION, 5, 'v5 (wave 2) followed; v4 → v5 is tested in tests/w2-data.test.mjs');
+  assert.equal(SCHEMA_VERSION, 6, 'v5 (wave 2) followed; v4 → v5 is tested in tests/w2-data.test.mjs');
   for (const c of ['leaveRequests', 'pickupContacts', 'pickups']) assert.ok(COLLECTIONS.includes(c));
   const v3 = seed();
   for (const c of ['leaveRequests', 'pickupContacts', 'pickups', ...V5_COLLECTIONS]) delete v3[c];
   for (const k of V5_SCHOOL_KEYS) delete v3.school[k];
   v3.schemaVersion = 3;
-  const before = JSON.stringify({ ...v3, schemaVersion: 5 });
+  const before = JSON.stringify({ ...v3, schemaVersion: SCHEMA_VERSION });
   const m = migrate(structuredClone(v3));
   const { leaveRequests, pickupContacts, pickups, ...rest } = m;
   assert.deepEqual([leaveRequests, pickupContacts, pickups], [[], [], []]);

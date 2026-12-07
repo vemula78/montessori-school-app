@@ -63,13 +63,13 @@ test('rubrics: the school\'s four forms, word for word (40 / 52 / 58 / 58 items)
 });
 
 test('schema v5: migrate v4 → v5 adds the v5 collections (evaluations, signatures, notice files, …) empty and the school settings null; nothing else changes', () => {
-  assert.equal(SCHEMA_VERSION, 5);
+  assert.equal(SCHEMA_VERSION, 6);
   for (const c of V5_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v4 = seed();
   for (const c of V5_COLLECTIONS) delete v4[c];
   for (const k of V5_SCHOOL_KEYS) delete v4.school[k];
   v4.schemaVersion = 4;
-  const before = JSON.stringify({ ...v4, schemaVersion: 5 });
+  const before = JSON.stringify({ ...v4, schemaVersion: SCHEMA_VERSION });
   const m = migrate(structuredClone(v4));
   const rest = { ...m };
   for (const c of V5_COLLECTIONS) { assert.deepEqual(rest[c], [], c); delete rest[c]; }

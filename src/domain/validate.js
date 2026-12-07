@@ -74,6 +74,7 @@ const ENUMS = {
   noticeFiles: ['staged', 'attached', 'removed'],
   paymentClaims: ['pending', 'confirmed', 'rejected'],
   ptmSlots: ['open', 'cancelled'],
+  staffLeaveRequests: ['pending', 'approved', 'rejected', 'cancelled'],
 };
 const LEVELS = ['toddlers', 'mont1', 'mont2', 'mont3'];
 const AREAS = ['practicalLife', 'sensorial', 'language', 'math', 'culture'];
@@ -448,6 +449,17 @@ function checks(db, add, v) {
     ref('ptmSlot', x.id, 'eventId', 'calendarEvents', x.eventId);
     ref('ptmSlot', x.id, 'programId', 'programs', x.programId);
     if (x.booking) ref('ptmSlot', x.id, 'booking.studentId', 'students', x.booking.studentId);
+  }
+  for (const r of db.staffLeaveRequests) {
+    ref('staffLeave', r.id, 'staffId', 'staff', r.staffId);
+    ref('staffLeave', r.id, 'typeId', 'leaveTypes', r.typeId);
+    ref('staffLeave', r.id, 'academicYearId', 'academicYears', r.academicYearId);
+    if (!(Number.isInteger(r.days * 2) && r.days > 0)) add('BAD_DAYS', 'staffLeave', r.id, 'days is not a positive number of half days');
+  }
+  for (const a of db.leaveAdjustments) {
+    ref('leaveAdjustment', a.id, 'staffId', 'staff', a.staffId);
+    ref('leaveAdjustment', a.id, 'typeId', 'leaveTypes', a.typeId);
+    ref('leaveAdjustment', a.id, 'academicYearId', 'academicYears', a.academicYearId);
   }
   const consentKeys = new Set();
   for (const c of db.consents) {

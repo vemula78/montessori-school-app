@@ -7,7 +7,7 @@
 // server executes. Results are structured clones, so screens can never mutate stored state by accident.
 
 import { Storage, DB_KEY, memoryBackend } from '../store/storage.js';
-import { todayISO, nowISO } from '../domain/dates.js';
+import { todayISO, nowISO, isISODate, diffDays } from '../domain/dates.js';
 import { byId, fullName, childrenOf, sortByName } from '../domain/people.js';
 import * as M from '../domain/messaging.js';
 import * as C from '../domain/calendar.js';
@@ -48,6 +48,7 @@ import { filesOfNotice, NOTICE_FILE_MIMES, NOTICE_FILE_MAX_BYTES } from '../doma
 import { RUNNING_LATE_KINDS, threadVisible } from '../domain/commands.js';
 import { upiLink } from '../domain/upi.js';
 import { slotsFor } from '../domain/ptm.js';
+import { leaveBalances, staffAwayOn, approvalRule, countLeaveDays } from '../domain/hr.js';
 import { totp, verifyTotp, randomSecret, otpauthUri, secondsLeft } from './totp.js';
 
 export { buildPersonas };
@@ -664,6 +665,66 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     recordPickup: cmd('pickup.record'),
   };
 
+  // ---- staff leave (slice 'hr'). Reads follow RLS (0012): the principal every row; any other staff member their own
+  // requests and adjustments, and the leave types; parents nothing.
+  const HR_STAFF = ['admin', 'teacher', 'accountant', 'driver'];
+  const hrYear = (d, academicYearId) => academicYearId || C.academicYearFor(d, todayISO(clock()))?.id || d.school.currentAcademicYearId;
+  const hrOut = (d, r) => { const t = byId(d.leaveTypes, r.typeId), s = byId(d.staff, r.staffId); return { ...r, typeName: t?.name ?? r.typeId, typeCode: t?.code ?? '', staffName: s ? fullName(s) : r.staffId }; };
+  const newestFirst = (a, b) => (a.fromDate < b.fromDate ? 1 : a.fromDate > b.fromDate ? -1 : 0);
+  const hr = {
+    /** types({all?}) → leave types by name (active only unless all). */
+    types: op(({ all = false } = {}) => { allow(...HR_STAFF); return (db().leaveTypes || []).filter(t => all || t.active).sort((a, b) => a.name.localeCompare(b.name)); }),
+    /** myBalances({academicYearId?}) → {academicYearId, rows: leaveBalances} for the signed-in staff member. */
+    myBalances: op(({ academicYearId } = {}) => { const p = allow(...HR_STAFF); const d = db(), ay = hrYear(d, academicYearId); return { academicYearId: ay, rows: leaveBalances(d, p.staffId, ay) }; }),
+    /** myRequests() → own requests, newest first, with typeName/typeCode. */
+    myRequests: op(() => { const p = allow(...HR_STAFF); const d = db(); return (d.staffLeaveRequests || []).filter(r => r.staffId === p.staffId).sort(newestFirst).map(r => hrOut(d, r)); }),
+    /** countDays({fromDate, toDate, halfDay?}) → working days these dates would use (0 while the dates are not valid). */
+    countDays: op(({ fromDate, toDate, halfDay = false } = {}) => {
+      allow(...HR_STAFF);
+      return isISODate(fromDate) && isISODate(toDate) && fromDate <= toDate && diffDays(fromDate, toDate) < 92 ? countLeaveDays(db(), fromDate, toDate, halfDay === true) : 0;
+    }),
+    /** requests({status?, staffId?, month? 'YYYY-MM'}) → principal: everyone's requests, newest first; each with canApprove/selfApproval for the viewer. */
+    requests: op(({ status, staffId, month } = {}) => {
+      const p = allow('admin'); const d = db();
+      return (d.staffLeaveRequests || []).filter(r => (!status || r.status === status) && (!staffId || r.staffId === staffId)
+        && (!month || (r.fromDate.slice(0, 7) <= month && month <= r.toDate.slice(0, 7))))
+        .sort(newestFirst)
+        .map(r => { const rule = approvalRule(d, r, p.staffId); return { ...hrOut(d, r), canApprove: rule.allowed, selfApproval: rule.self, approveBlockedReason: rule.reason }; });
+    }),
+    /** pendingCount() → principal: requests waiting for a decision. */
+    pendingCount: op(() => { allow('admin'); return (db().staffLeaveRequests || []).filter(r => r.status === 'pending').length; }),
+    /** awayToday() → principal: [{staffId, staffName, role, typeName, fromDate, toDate, halfDay}] on approved leave today. */
+    awayToday: op(() => {
+      allow('admin'); const d = db();
+      return staffAwayOn(d, todayISO(clock())).map(r => { const o = hrOut(d, r); return { staffId: r.staffId, staffName: o.staffName, role: byId(d.staff, r.staffId)?.role ?? null, typeName: o.typeName, fromDate: r.fromDate, toDate: r.toDate, halfDay: r.halfDay }; });
+    }),
+    /** balances({academicYearId?}) → principal: {academicYearId, staff:[{staffId, staffName, role, rows}]} for active staff. */
+    balances: op(({ academicYearId } = {}) => {
+      allow('admin'); const d = db(), ay = hrYear(d, academicYearId);
+      return { academicYearId: ay, staff: d.staff.filter(s => s.active !== false).map(s => ({ staffId: s.id, staffName: fullName(s), role: s.role, rows: leaveBalances(d, s.id, ay) }))
+        .sort((a, b) => a.staffName.localeCompare(b.staffName)) };
+    }),
+    /** adjustments({staffId?, academicYearId?}) → principal: opening balances and corrections, newest first. */
+    adjustments: op(({ staffId, academicYearId } = {}) => {
+      allow('admin');
+      return (db().leaveAdjustments || []).filter(a => (!staffId || a.staffId === staffId) && (!academicYearId || a.academicYearId === academicYearId)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    }),
+    /** approvedLeave({month? 'YYYY-MM'}) → principal and accountant (payroll): everyone's approved leave, dates and type only (never a reason or note). */
+    approvedLeave: op(({ month } = {}) => {
+      allow('admin', 'accountant'); const d = db();
+      return (d.staffLeaveRequests || []).filter(r => r.status === 'approved' && (!month || (r.fromDate.slice(0, 7) <= month && month <= r.toDate.slice(0, 7)))).sort(newestFirst)
+        .map(r => { const o = hrOut(d, r); return { id: r.id, staffId: r.staffId, staffName: o.staffName, typeName: o.typeName, typeCode: o.typeCode, fromDate: r.fromDate, toDate: r.toDate, halfDay: r.halfDay, days: r.days }; });
+    }),
+    saveType: cmd('hr.saveLeaveType'),
+    adjustBalance: cmd('hr.adjustBalance'),
+    /** apply({typeId, fromDate, toDate, halfDay?, reason}) — any staff member, for themselves. */
+    apply: cmd('hr.applyLeave'),
+    /** decide(id, {decision:'approve'|'reject', note?}) — a principal. */
+    decide: cmd('hr.decideLeave'),
+    /** cancel(id, {reason?}) — the applicant, or a principal (approved leave, with a reason). */
+    cancel: cmd('hr.cancelLeave'),
+  };
+
   /** Children/fees CSV import helpers that need no server (parsing and the suggested column mapping). */
   const importHelpers = {
     /** parseCsv(text) → {headers, rows:[{line, values}], problems:[{line, reason}]} — pass rows to stage() unchanged. */
@@ -691,7 +752,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   };
 
   return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
-    school, evaluations, signatures, health, ptm, learning, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    school, evaluations, signatures, health, ptm, learning, hr, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1282,7 +1343,7 @@ export function createApi(opts = {}) {
     refresh: op(() => undefined),
     session, people, setup: surface.setup, notices, threads, calendar, transport, fees, attendance, diary, care: surface.care, audit, admin,
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
-    auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning,
+    auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     /** test hook */
     _storage: () => storage,
   };

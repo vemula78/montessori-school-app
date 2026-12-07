@@ -5,7 +5,7 @@
 //
 // Entry shape:
 //   slice      which revision-guarded slice the command writes ('ledger'|'messaging'|'calendar'|'transport'|
-//              'classroom'|'people'|'account'|'settlement'|'export'|'erasure'|'learning'|'retention'|'rights'|'care'|'setup'|
+//              'classroom'|'people'|'account'|'settlement'|'export'|'erasure'|'learning'|'retention'|'rights'|'care'|'setup'|'hr'|
 //              'evaluations'|'signatures'|'health'); the server
 //              loads that slice's collections.
 //   authorize(p, db, args)   throws DomainError NOT_ALLOWED / NOT_FOUND; p = persona (see personaFor)
@@ -54,9 +54,11 @@ import * as HL from './health.js';
 import * as NF from './notice-files.js';
 import * as UP from './upi.js';
 import * as PT from './ptm.js';
+import * as HR from './hr.js';
 
 export const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver', parent: 'Parent' };
 export const STAFF_SEES_ALL = ['admin', 'accountant'];
+export const STAFF_ROLES = ['admin', 'teacher', 'accountant', 'driver'];
 export const CONSENT_PURPOSES = ['app_account', 'push', 'bus_live', 'photos'];
 // v2 (Phase 3): the photos purpose and the retention section of the notice. v3 (wave 2): absences and pick-up, health
 // alerts, progress reports and signatures, UPI reports, meeting bookings, notice files, the service providers, the sign-in
@@ -565,6 +567,26 @@ export const COMMANDS = {
     slice: 'care',
     authorize: (p, db, [a]) => { allow(p, 'admin', 'teacher'); mustSee(p, db, a && a.studentId); },
     run: (db, [a], ctx) => CA.recordPickup(db, a || {}, ctx),
+  },
+
+  // ---- staff leave (slice 'hr'; src/domain/hr.js): types and balances set by the principal; every staff member applies
+  // for themselves; a principal sanctions (never their own while another principal exists)
+  'hr.saveLeaveType': { slice: 'hr', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => HR.saveLeaveType(db, a || {}, ctx) },
+  'hr.adjustBalance': { slice: 'hr', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => HR.adjustBalance(db, a || {}, ctx) },
+  'hr.applyLeave': { slice: 'hr', authorize: p => allow(p, ...STAFF_ROLES), run: (db, [a], ctx, p) => HR.applyLeave(db, a || {}, ctx, p.staffId) },
+  'hr.decideLeave': {
+    slice: 'hr',
+    authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'staffLeaveRequests', id, 'Leave request'); },
+    run: (db, [id, a], ctx, p) => HR.decideLeave(db, id, a || {}, ctx, p.staffId),
+  },
+  'hr.cancelLeave': {
+    slice: 'hr',
+    authorize: (p, db, [id]) => {
+      allow(p, ...STAFF_ROLES);
+      const r = careRow(db, 'staffLeaveRequests', id, 'Leave request');
+      if (p.role !== 'admin' && r.staffId !== p.staffId) fail('NOT_FOUND', 'Leave request not found'); // as RLS: a colleague's leave does not exist
+    },
+    run: (db, [id, a], ctx, p) => HR.cancelLeave(db, id, a || {}, ctx, p),
   },
 
   // ---- health (slice 'health'; src/domain/health.js): allergies and medical alerts, set by the principal or a parent
@@ -1421,6 +1443,7 @@ const CSV_MAX_BYTES = 512 * 1024;
 const BASE = ['academicYears', 'programs', 'students', 'guardians', 'staff', 'routes', 'feeHeads'];
 const LEARNING = ['presentations', 'observations', 'photos', 'progressEvents', 'reports'];
 const CARE = ['leaveRequests', 'pickupContacts', 'pickups', 'ptmSlots'];
+const STAFF_LEAVE = ['leaveTypes', 'staffLeaveRequests', 'leaveAdjustments'];
 export const SLICES = {
   ledger: { reads: [...BASE, 'calendarEvents', 'feeStructures', 'invoices', 'payments', 'refunds', 'credits', 'importBatches', 'importRows', 'erasureRequests', 'paymentClaims'],
     writes: ['school', 'counters', 'academicYears', 'students', 'guardians', 'staff', 'feeHeads', 'feeStructures', 'invoices', 'payments', 'refunds', 'credits', 'importBatches', 'erasureRequests', 'paymentClaims'] },
@@ -1456,6 +1479,8 @@ export const SLICES = {
   signatures: { reads: [...BASE, 'signatures'], writes: ['signatures'] },
   // allergies and medical alerts (students: student_health in SQL)
   health: { reads: [...BASE], writes: ['students'] },
+  // schema v6: staff leave (small tables: loaded whole); calendarEvents: leave is counted in working days
+  hr: { reads: [...BASE, 'calendarEvents', ...STAFF_LEAVE], writes: STAFF_LEAVE },
 };
 /** Server-only collections (not part of the Db document; consents joined it in schema v2). */
 export const SERVER_COLLECTIONS = ['invites', 'appUsers', 'erasureRequests', 'importBatches', 'importRows', 'settlementLines', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents'];

@@ -20,7 +20,7 @@
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(286);
+select plan(309);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -292,7 +292,7 @@ select is((select count(*)::int from public.presentations), 0, 'p3_parent_sees_n
 select is((select jsonb_array_length(public.my_snapshot()->'progressEvents')), 0, 'p3_snapshot_parent_has_no_progress_events');
 select ok((select bool_and(e->>'sharedAt' is not null) from jsonb_array_elements(public.my_snapshot()->'observations') e)
   and jsonb_array_length(public.my_snapshot()->'observations') > 0, 'p3_snapshot_parent_observations_all_shared');
-select is((public.my_snapshot()->>'schemaVersion')::int, 5, 'p3_snapshot_schema_version (5 since migration 0010)');
+select is((public.my_snapshot()->>'schemaVersion')::int, 6, 'p3_snapshot_schema_version (6 since migration 0012)');
 select ok((select bool_and(guardian_id = 'grd-02') from public.consents), 'p3_parent_reads_own_consents_only');
 select is((select count(*)::int from storage.objects), 0, 'p3_parent_reads_no_storage_objects');
 reset role;
@@ -410,7 +410,7 @@ reset role;
 select tests.as_user_aal('00000000-0000-4000-8000-000000000001', 'aal2');
 select is((select count(*) from public.students), (select stu from totals), 'adm_enrolled_principal_aal2_sees_all');
 select is(public.my_snapshot()->>'status', 'active', 'adm_aal2_snapshot_active');
-select is((public.my_snapshot()->>'schemaVersion')::int, 5, 'adm_snapshot_schema_version (5 since migration 0010)');
+select is((public.my_snapshot()->>'schemaVersion')::int, 6, 'adm_snapshot_schema_version (6 since migration 0012)');
 reset role;
 insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
 values ('00000000-0000-4000-8000-0000000000f2', '00000000-0000-4000-8000-000000000002', 'pgtap', 'totp', 'verified', now(), now(), 'JBSWY3DPEHPK3PXP');
@@ -529,7 +529,7 @@ reset role;
 select is((public.load_slice('{dataRequests}'::text[], '{"exportGuardianId":"grd-01"}'::jsonb))->'db'->'dataRequests' @> '[{"id":"drq-t-2"}]'::jsonb
   and jsonb_array_length((public.load_slice('{dataRequests}'::text[], '{"exportGuardianId":"grd-01"}'::jsonb))->'db'->'dataRequests') = 1, true, 'adm_load_slice_data_requests_of_the_export_guardian');
 select is((public.load_slice('{}'::text[], '{"callerUserId":"00000000-0000-4000-8000-000000000003"}'::jsonb))->'db'->'callerTwoStep', '{"enrolled": false, "required": false}'::jsonb, 'adm_load_slice_returns_caller_two_step');
-select is((public.load_slice('{}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '5', 'adm_load_slice_schema_version (5 since migration 0010)');
+select is((public.load_slice('{}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '6', 'adm_load_slice_schema_version (6 since migration 0012)');
 
 -- ---------------------------------------------------------------- care (0009): absences, pick-up people, pick-ups
 -- read like the diary: principal all, teacher own programmes, parent own consented children; accountant and driver nothing
@@ -548,7 +548,7 @@ reset role;
 select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract(epoch from now())::bigint + 5);
 select is((select array_agg(id order by id) from public.leave_requests where id like 'lv-t-%'), array['lv-t-1'], 'care_parent_reads_own_child_absences_only');
 select ok(exists (select 1 from public.pickup_contacts where id = 'pkc-t-1') and exists (select 1 from public.pickups where student_id = 'stu-02'), 'care_parent_reads_own_pickup_people_and_log');
-select is(public.my_snapshot()->>'schemaVersion', '5', 'care_snapshot_schema_version (5 since migration 0010)');
+select is(public.my_snapshot()->>'schemaVersion', '6', 'care_snapshot_schema_version (6 since migration 0012)');
 select ok(public.my_snapshot()->'leaveRequests' @> '[{"id":"lv-t-1"}]'::jsonb and not (public.my_snapshot()->'leaveRequests' @> '[{"id":"lv-t-2"}]'::jsonb), 'care_snapshot_absences_own_only');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
@@ -583,7 +583,7 @@ select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract
 select is((select array_agg(id order by id) from public.evaluations), array['evl-AY2025-26-stu-01', 'evl-AY2025-26-stu-02'], 'v5_parent_reads_published_reports_of_own_children_only');
 select ok(public.my_snapshot()->'evaluations' @> '[{"id":"evl-AY2025-26-stu-02"}]'::jsonb and not (public.my_snapshot()->'evaluations' @> '[{"id":"evl-AY2026-27-stu-02"}]'::jsonb), 'v5_snapshot_published_only_for_parents');
 select is((select count(*)::int from public.signatures), 0, 'v5_parent_reads_no_signature_rows');
-select is(public.my_snapshot()->>'schemaVersion', '5', 'v5_snapshot_schema_version_5');
+select is(public.my_snapshot()->>'schemaVersion', '6', 'v5_snapshot_schema_version (6 since migration 0012)');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000006'); -- grd-02: another family
 select is((select count(*)::int from public.evaluations where student_id in ('stu-01', 'stu-02')), 0, 'v5_another_family_reads_none');
@@ -713,6 +713,44 @@ select is((select count(*)::int from public.ptm_bookings where student_id = 'stu
 
 -- privacy notice v3 (#94): consents at v3 count, the photo-consent flags were judged against v3
 select ok((select ok from public.photo_consent_flags where student_id = 'stu-03') and (select count(*) from public.consents where doc->>'version' = 'v3') > 0, 'w2_photo_flags_follow_notice_v3');
+
+-- ---------------------------------------------------------------- staff leave (0012, schema v6)
+-- Seed: three leave types; requests of stf-teacher-float (approved), stf-teacher-pa and stf-accountant (pending),
+-- stf-driver-1 (rejected); one adjustment for stf-teacher-pb.
+reset role;
+select is((select count(*)::int from public.staff_leave_days), (select count(*)::int from public.staff_leave_requests), 'hr_every_request_has_its_dates_row');
+select ok(not exists (select 1 from public.staff_leave_days where doc->>'reason' is not null or doc->>'decisionNote' is not null), 'hr_dates_rows_never_hold_a_reason_or_note');
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select is((select count(*)::int from public.leave_types), 3, 'hr_principal_reads_leave_types');
+select is((select count(distinct staff_id)::int from public.staff_leave_requests), 4, 'hr_principal_reads_every_staff_members_requests');
+select is((select count(*)::int from public.leave_adjustments), 1, 'hr_principal_reads_adjustments');
+select is(jsonb_array_length(public.my_snapshot()->'staffLeaveRequests'), 4, 'hr_principal_snapshot_has_all_requests');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000002'); -- teacher-pa
+select is((select count(*)::int from public.leave_types), 3, 'hr_teacher_reads_leave_types');
+select is((select array_agg(distinct staff_id) from public.staff_leave_requests), array['stf-teacher-pa'], 'hr_teacher_reads_only_own_requests');
+select is((select count(*)::int from public.leave_adjustments) + (select count(*)::int from public.staff_leave_days), 0, 'hr_teacher_reads_no_colleague_adjustment_or_dates');
+select ok(not (public.my_snapshot()->'staffLeaveRequests') @> '[{"staffId":"stf-teacher-float"}]'::jsonb and jsonb_array_length(public.my_snapshot()->'staffLeaveRequests') = 1, 'hr_teacher_snapshot_has_only_own_leave');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000004'); -- driver
+select is((select array_agg(distinct staff_id) from public.staff_leave_requests), array['stf-driver-1'], 'hr_driver_reads_only_own_requests');
+select is((select count(*)::int from public.staff_leave_days), 0, 'hr_driver_reads_no_dates_rows');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
+select is((select array_agg(distinct staff_id) from public.staff_leave_requests), array['stf-accountant'], 'hr_accountant_reads_only_own_requests_in_full');
+select is((select array_agg(distinct status) from public.staff_leave_days), array['approved'], 'hr_accountant_reads_approved_dates_only');
+select ok((public.my_snapshot()->'staffLeaveRequests') @> '[{"staffId":"stf-teacher-float","status":"approved","reason":null}]'::jsonb, 'hr_accountant_snapshot_has_colleagues_approved_leave_without_reason');
+select ok(not exists (select 1 from jsonb_array_elements(public.my_snapshot()->'staffLeaveRequests') x where x->>'staffId' <> 'stf-accountant' and (x->>'status' <> 'approved' or x->>'reason' is not null)), 'hr_accountant_snapshot_has_no_pending_or_rejected_leave_of_others_and_no_reasons');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000006'); -- parent
+select is((select count(*)::int from public.leave_types) + (select count(*)::int from public.staff_leave_requests) + (select count(*)::int from public.leave_adjustments) + (select count(*)::int from public.staff_leave_days), 0, 'hr_parent_reads_nothing_of_staff_leave');
+select is(public.my_snapshot()->'staffLeaveRequests', '[]'::jsonb, 'hr_parent_snapshot_has_no_staff_leave');
+select throws_ok($$insert into public.staff_leave_requests (id, doc) values ('slv-x', '{}')$$, '42501', null, 'hr_signed_in_user_cannot_write_leave');
+reset role;
+select is((public.load_slice('{leaveTypes,staffLeaveRequests,leaveAdjustments}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '6', 'hr_load_slice_schema_version_6');
+select is(jsonb_array_length(public.load_slice('{leaveTypes,staffLeaveRequests,leaveAdjustments}'::text[], '{}'::jsonb)->'db'->'staffLeaveRequests'), 4, 'hr_load_slice_loads_requests_whole');
+select throws_ok($$select public.persist('pgtap-hr', 0, jsonb_build_object('deletes', jsonb_build_object('staffLeaveRequests', jsonb_build_array('slv-none'))))$$, null, null, 'hr_persist_refuses_deleting_leave_records');
+select throws_ok($$insert into public.staff_leave_requests (id, doc) values ('slv-bad', '{"id":"slv-bad","staffId":"stf-principal","fromDate":"2099-01-01","toDate":"2099-01-01","status":"maybe"}')$$, '23514', null, 'hr_request_status_is_checked');
 
 select * from finish();
 rollback;
