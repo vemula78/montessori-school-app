@@ -122,6 +122,40 @@ scripts/      dev server, scan, domain sync, seed/first-run SQL generators, mock
   principal fills in). Every RLS policy evaluates its helpers once per statement (0010): a parent's snapshot went from 5–7 s
   to under half a second on the local seed.
 
+### Staff leave (schema v6, migration 0012)
+
+A small leave register for the school's own staff: no shifts, no accrual, no carry forward. Rules live in
+`src/domain/hr.js` (slice `hr`); the day-counting, no-self-approval and decision-stamp rules are borrowed from the
+owner's HRMS.
+
+- **Leave types** (`leaveTypes`): the principal sets name, short code, days per academic year (blank = no limit),
+  whether a half day is allowed, and active/retired (`hr.saveLeaveType`). The demo's Casual 12 / Sick 6 / Leave without
+  pay are sample values.
+- **Balance** per person, type and academic year = allowance + adjustments - approved - pending. An opening balance or
+  correction is an adjustment with a reason (`hr.adjustBalance`, principal, audited). Nothing carries into the next year.
+- **Apply** (`hr.applyLeave`): any staff member, for themselves only. Days are working days by the school calendar
+  (weekly offs and school-wide holidays are not leave; a holiday of one class only still counts). A half day is one day
+  of a type that allows it. Refused: an overlap with the person's own pending or approved leave, more days than the
+  balance (except a type with no limit), dates across two academic years, a start more than 30 days in the past, a span
+  over 92 days.
+- **Sanction** (`hr.decideLeave`): a principal approves or rejects (a rejection needs a note); the balance is checked
+  again at approval. A principal's own request needs the other principal; when the school has one principal, that
+  principal may approve it and the request is marked `selfApproved` (also in the audit row).
+- **Cancel** (`hr.cancelLeave`): the applicant cancels a pending request, or approved leave before its first day; after
+  that only a principal, with a reason. The days come back.
+- **Who reads what** (RLS in 0012, mirrored by `api.hr`): the principal everything; any other staff member their own
+  requests and adjustments, and the leave types; the accountant also the dates and type (never the reason or notes) of
+  everyone's approved leave, for payroll (`staff_leave_days`, kept by a trigger); parents nothing.
+- **Screens**: `#/my-leave` (all staff: balances, apply, my requests; the accountant also sees the month's approved
+  leave), `#/staff-leave` (principal: waiting queue, all requests by person and month, balances and corrections, leave
+  types). The principal's home counts waiting requests under Needs attention and lists who is away today.
+- **Not included**: retention (staff leave records are kept; nothing purges them), a staff privacy note (the privacy
+  notice is the families'), notifications to the principal or the applicant, attachments (medical certificates), and
+  payroll deductions. Audit rows of leave decisions carry staff ids, dates and day counts (no reasons); the accountant
+  reads the audit log, so the accountant can see that a request was rejected or cancelled there.
+- Tests: `tests/hr-leave.test.mjs`, `tests/hr-leave-ui.test.mjs`, pgTAP `hr_*` in `supabase/tests/rls.test.sql`,
+  `tests-supabase/hr.test.mjs`.
+
 ## Phase 2 / real app
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on

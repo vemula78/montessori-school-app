@@ -708,6 +708,12 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       allow('admin');
       return (db().leaveAdjustments || []).filter(a => (!staffId || a.staffId === staffId) && (!academicYearId || a.academicYearId === academicYearId)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
     }),
+    /** approvedLeave({month? 'YYYY-MM'}) → principal and accountant (payroll): everyone's approved leave, dates and type only (never a reason or note). */
+    approvedLeave: op(({ month } = {}) => {
+      allow('admin', 'accountant'); const d = db();
+      return (d.staffLeaveRequests || []).filter(r => r.status === 'approved' && (!month || (r.fromDate.slice(0, 7) <= month && month <= r.toDate.slice(0, 7)))).sort(newestFirst)
+        .map(r => { const o = hrOut(d, r); return { id: r.id, staffId: r.staffId, staffName: o.staffName, typeName: o.typeName, typeCode: o.typeCode, fromDate: r.fromDate, toDate: r.toDate, halfDay: r.halfDay, days: r.days }; });
+    }),
     saveType: cmd('hr.saveLeaveType'),
     adjustBalance: cmd('hr.adjustBalance'),
     /** apply({typeId, fromDate, toDate, halfDay?, reason}) — any staff member, for themselves. */

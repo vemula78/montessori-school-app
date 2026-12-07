@@ -28,6 +28,13 @@ function requestsHtml(rows, today) {
   }).join('')}</ul>`;
 }
 
+/** The accountant's payroll view: approved leave of all staff, dates and type only. */
+function approvedHtml(rows) {
+  if (!rows.length) return '<p class="muted" style="margin:0">No approved leave this month.</p>';
+  return `<div class="tablewrap"><table><thead><tr><th>Staff member</th><th>Leave</th><th>Dates</th><th class="num">Days</th></tr></thead><tbody>${rows.map((r) => `<tr>
+    <td>${esc(r.staffName)}</td><td>${esc(r.typeName)}</td><td>${esc(range(r))}</td><td class="num">${esc(num(r.days))}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
 async function applyForm(ctx, types) {
   const first = types[0];
   return formModal({
@@ -60,11 +67,14 @@ export async function render(ctx) {
   const { api } = ctx;
   const today = todayISO();
   const [types, bal, mine] = await Promise.all([api.hr.types(), api.hr.myBalances(), api.hr.myRequests()]);
+  const month = today.slice(0, 7);
+  const approved = ctx.persona.role === 'accountant' ? await api.hr.approvedLeave({ month }) : null;
   if (!types.length) { ctx.el.innerHTML = `${pageHead('My leave')}${empty('The principal has not set up leave types yet', 'Once they do, your balance and the form to ask for leave appear here.')}`; return; }
   const rows = bal.rows.filter((b) => b.active || b.approved || b.pending);
   ctx.el.innerHTML = `${pageHead('My leave', 'Your balance, and the leave you have asked for', '<button class="btn primary" id="ml-apply">Ask for leave</button>')}
     <div class="stack">${balancesHtml(rows)}
-      <div class="card stack"><h2 style="margin:0">My requests</h2>${requestsHtml(mine, today)}</div></div>`;
+      <div class="card stack"><h2 style="margin:0">My requests</h2>${requestsHtml(mine, today)}</div>
+      ${approved ? `<div class="card stack"><h2 style="margin:0">Approved staff leave this month</h2><small>For payroll: dates and type of leave only.</small>${approvedHtml(approved)}</div>` : ''}</div>`;
   ctx.el.querySelector('#ml-apply').addEventListener('click', async () => { if (await applyForm(ctx, types)) { toast('Sent to the principal'); ctx.rerender(); } });
   ctx.el.addEventListener('click', async (e) => {
     const c = e.target.closest('[data-cancel]');
