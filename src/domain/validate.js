@@ -77,6 +77,8 @@ const ENUMS = {
   staffLeaveRequests: ['pending', 'approved', 'rejected', 'cancelled'],
   medAuthorisations: ['active', 'stopped'],
   staffDocuments: ['active', 'removed'],
+  enquiries: ['new', 'contacted', 'visitBooked', 'visited', 'offered', 'waitlisted', 'admitted', 'declined', 'withdrawn'],
+  inventoryItems: ['active', 'retired'],
 };
 const LEVELS = ['toddlers', 'mont1', 'mont2', 'mont3'];
 const AREAS = ['practicalLife', 'sensorial', 'language', 'math', 'culture'];
@@ -474,6 +476,17 @@ function checks(db, add, v) {
     ref('staffDocument', d.id, 'staffId', 'staff', d.staffId);
     if (typeof d.refLast4 !== 'string' || d.refLast4.length > 4) add('BAD_REFERENCE', 'staffDocument', d.id, 'more than the last 4 characters of a reference');
   }
+  for (const e of db.enquiries) {
+    ref('enquiry', e.id, 'programId', 'programs', e.programId);
+    if (e.studentId) ref('enquiry', e.id, 'studentId', 'students', e.studentId);
+    if (e.status === 'admitted' && (!e.studentId || e.enquirerName || e.phone || e.email || e.notes || (e.activity || []).length)) add('NOT_MINIMISED', 'enquiry', e.id, 'an admitted enquiry keeps only the link to the child');
+    if (e.status !== 'admitted' && e.studentId) add('BAD_REF', 'enquiry', e.id, 'only an admitted enquiry links a child');
+  }
+  for (const i of db.inventoryItems) {
+    if (i.programId) ref('inventoryItem', i.id, 'programId', 'programs', i.programId);
+    if (!(Number.isSafeInteger(i.quantity) && i.quantity >= 0)) add('BAD_QUANTITY', 'inventoryItem', i.id, 'quantity is not a whole number of at least 0');
+  }
+  for (const m of db.inventoryMovements) ref('inventoryMovement', m.id, 'itemId', 'inventoryItems', m.itemId);
   for (const a of db.leaveAdjustments) {
     ref('leaveAdjustment', a.id, 'staffId', 'staff', a.staffId);
     ref('leaveAdjustment', a.id, 'typeId', 'leaveTypes', a.typeId);

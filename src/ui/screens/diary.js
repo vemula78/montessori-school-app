@@ -36,9 +36,12 @@ function entryHtml(e, actions = '') {
 }
 
 /** Staff see whether the family has answered a "please send" request. The parent's answer is a promise, not a receipt:
- *  nothing in the app records that the item arrived, so the wording never says "received". */
+ *  only a member of staff marking it "Received" (schema v8: receivedAt/receivedBy) says the item arrived. */
 export const needsStatusText = (e) => (e.ackAt ? `Parent says they will send it (${fdatetime(e.ackAt)})` : 'Parent has not answered yet');
-const needsStatus = (e) => `<div>${badge(needsStatusText(e), e.ackAt ? 'info' : 'warn')}</div>`;
+const staffName = (ctx, id) => fullName((ctx.db?.staff || []).find((x) => x.id === id));
+const receivedText = (ctx, e) => `Received by the school (${fdatetime(e.receivedAt)}${ctx && e.receivedBy ? `, ${staffName(ctx, e.receivedBy)}` : ''})`;
+const receivedPart = (ctx, e) => (e.receivedAt ? badge(receivedText(ctx, e), 'ok') : `<button class="btn sm" data-received="${esc(e.id)}">Received</button>`);
+const needsStatus = (ctx, e) => `<div class="row" style="gap:6px;flex-wrap:wrap">${badge(needsStatusText(e), e.ackAt ? 'info' : 'warn')}${receivedPart(ctx, e)}</div>`;
 const PLEASE_SEND_DAYS = 7; // as the parent's home page: requests of the last week
 
 /** The class's "please send" requests of the last week, newest first, with the parent's answer (staff only). */
@@ -50,11 +53,12 @@ async function pleaseSendCard(ctx, programId, students, today) {
   const names = new Map(students.map((s) => [s.id, fullName(s)]));
   rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.createdAt < b.createdAt ? 1 : -1));
   return `<div class="card stack" style="margin-bottom:12px" id="d-send"><h2 style="margin:0">Please send: requests of the last ${esc(PLEASE_SEND_DAYS)} days</h2>
-    <small class="muted">A parent&rsquo;s answer means they said they will send it. The app does not record that it arrived: check the child&rsquo;s bag.</small>
-    <ul class="list">${rows.map((e) => `<li><div class="row between"><div><div class="item-title">${esc(names.get(e.studentId) || DASH)}</div><small>${fdate(e.date)} &middot; ${esc(needsText(e.data || {}))}</small></div>${badge(needsStatusText(e), e.ackAt ? 'info' : 'warn')}</div></li>`).join('')}</ul></div>`;
+    <small class="muted">A parent&rsquo;s answer means they said they will send it. When it is in the child&rsquo;s bag, tap Received: the family then sees it arrived.</small>
+    <ul class="list">${rows.map((e) => `<li><div class="row between"><div><div class="item-title">${esc(names.get(e.studentId) || DASH)}</div><small>${fdate(e.date)} &middot; ${esc(needsText(e.data || {}))}</small></div>${needsStatus(ctx, e)}</div></li>`).join('')}</ul></div>`;
 }
 /** The parent's answer to a "please send" request: one tap, once. */
-const needsAnswer = (e) => (e.type !== 'needs' ? '' : e.ackAt ? `<div>${badge(`You said you will send it (${fdatetime(e.ackAt)})`, 'ok')}</div>`
+const needsAnswer = (e) => (e.type !== 'needs' ? '' : e.receivedAt ? `<div>${badge(receivedText(null, e), 'ok')}</div>`
+  : e.ackAt ? `<div>${badge(`You said you will send it (${fdatetime(e.ackAt)})`, 'ok')}</div>`
   : `<div class="row" style="margin-top:6px"><button class="btn sm primary" data-ack="${esc(e.id)}">I will send it</button></div>`);
 
 // d: the values to start from (an entry being corrected; the last nap times); a meal starts on lunch from 11:00
@@ -214,7 +218,7 @@ async function staffView(ctx) {
     return `<button class="chip${missing === k ? ' on' : ''}" data-missing="${esc(k)}" aria-pressed="${missing === k}" title="Show the children without this entry">${esc(l)} ${esc(n)}/${esc(here.size)}</button>`;
   }).join('')}${missing ? '<button class="chip" data-missing="">Show everyone</button>' : ''}</div>` : '';
   const canChange = (e) => e.type !== 'observation' && (persona.role === 'admin' || (e.createdBy === persona.staffId && Date.now() - tsToMs(e.createdAt) <= CHANGE_WINDOW_MS));
-  const actions = (e) => `${e.type === 'needs' ? needsStatus(e) : ''}${canChange(e) ? `<div class="row" style="margin-top:6px"><button class="btn sm" data-fix="${esc(e.id)}">Correct</button><button class="btn sm" data-rm="${esc(e.id)}">Remove</button></div>` : ''}`;
+  const actions = (e) => `${e.type === 'needs' ? needsStatus(ctx, e) : ''}${canChange(e) ? `<div class="row" style="margin-top:6px"><button class="btn sm" data-fix="${esc(e.id)}">Correct</button><button class="btn sm" data-rm="${esc(e.id)}">Remove</button></div>` : ''}`;
   ctx.el.innerHTML = `${pageHead('Daily diary', progs.find((p) => p.id === programId).name)}
     <p class="muted" style="margin:0 0 10px">Meals, naps, health and activities. Observations and photos are in <a href="#/learning">Learning</a> and stay staff-only until you share them.</p>
     <div class="row" style="margin-bottom:12px">
@@ -239,6 +243,12 @@ async function staffView(ctx) {
   ctx.el.addEventListener('click', async (e) => {
     const m = e.target.closest('[data-missing]');
     if (m) { go({ missing: m.dataset.missing }); return; }
+    const rcv = e.target.closest('[data-received]');
+    if (rcv) {
+      rcv.disabled = true; // a double tap marks it once
+      if ((await attempt(() => api.diary.markReceived(rcv.dataset.received), 'Marked received: the family can see it arrived')).ok) ctx.rerender(); else rcv.disabled = false;
+      return;
+    }
     const f = e.target.closest('[data-fix]') || e.target.closest('[data-rm]');
     if (f) {
       const en = entries.find((x) => x.id === (f.dataset.fix || f.dataset.rm));

@@ -4,6 +4,7 @@
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { signIn, command, rpcAs, psql } from './helpers.mjs';
+import { SCHEMA_VERSION } from '../src/store/schema.js';
 
 let admin, tpa, acct, driver, parentBus;
 const ok = (r, what = '') => { assert.equal(r.status, 200, `${what} ${JSON.stringify(r.data)}`); return r.data.result; };
@@ -19,7 +20,7 @@ before(async () => {
 
 test('medication: the parent authorises for their own child, the teacher records a dose, staff never authorise; the accountant and the driver read nothing', async () => {
   const snap = await snapshot(parentBus);
-  assert.equal(snap.schemaVersion, 7);
+  assert.equal(snap.schemaVersion, SCHEMA_VERSION);
   const today = istToday();
   const args = { studentId: 'stu-04', medicine: 'Fake syrup (sample)', dose: '5 ml', route: 'mouth', times: ['09:30', '13:00'], fromDate: today, toDate: plusDays(today, 3), storage: 'Fake shelf', declared: true };
   refused(await command(tpa.token, 'medication.authorise', args), 'a teacher');

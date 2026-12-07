@@ -13,7 +13,7 @@ import { createEvent, isWorkingDay } from '../domain/calendar.js';
 import { saveStructure, generateInvoices, recordPayment, cancelPayment, refund, cancelInvoice, mockOnlinePayment, invoiceBalance } from '../domain/fees.js';
 import { sendNotice, markNoticeRead, acknowledgeNotice, openThread, replyThread, markThreadRead, closeThread, markNoticeCalled } from '../domain/messaging.js';
 import { markAttendance } from '../domain/attendance.js';
-import { addDiaryEntry } from '../domain/diary.js';
+import { addDiaryEntry, acknowledgeNeed, markNeedReceived } from '../domain/diary.js';
 import { requestLeave, markLeaveSeen, addPickupContact, recordPickup } from '../domain/care.js';
 import { addObservation, shareObservation } from '../domain/observations.js';
 import { recordProgress } from '../domain/progress.js';
@@ -24,6 +24,8 @@ import { publishSlots, bookSlot } from '../domain/ptm.js';
 import { saveLeaveType, adjustBalance, applyLeave, decideLeave } from '../domain/hr.js';
 import { authorise as authoriseMedicine, stopAuthorisation, recordDose } from '../domain/medication.js';
 import { saveStaffDoc } from '../domain/staff-docs.js';
+import { saveEnquiry, addActivity as addEnquiryActivity, setEnquiryStatus } from '../domain/admissions.js';
+import { saveItem, recordMovement } from '../domain/inventory.js';
 import { starterPresentations } from '../domain/curriculum-starter.js';
 import { CONSENT_VERSION } from '../domain/commands.js';
 import { startTrip, recordPosition, markChild, endTrip } from '../domain/transport.js';
@@ -156,8 +158,8 @@ export function buildSeed(now = new Date()) {
     { id: AY, label: 'AY 2026-27', startDate: '2026-06-01', endDate: '2027-05-31' }, // contiguous with the previous year: no unusable April/May gap
   ];
   db.programs = [
-    { id: P.td, name: 'Toddler Community', ageRange: '1.5 to 3 years', teacherIds: [ID.tTD] },
-    { id: P.pa, name: 'Primary A', ageRange: '3 to 4.5 years', teacherIds: [ID.tPA, ID.tFloat] },
+    { id: P.td, name: 'Toddler Community', ageRange: '1.5 to 3 years', teacherIds: [ID.tTD], capacity: 10 },
+    { id: P.pa, name: 'Primary A', ageRange: '3 to 4.5 years', teacherIds: [ID.tPA, ID.tFloat], capacity: 12 },
     { id: P.pb, name: 'Primary B', ageRange: '4.5 to 6 years', teacherIds: [ID.tPB, ID.tFloat] },
   ];
   // staff sign in with the email on their staff record (the real app links a new login to staff by exact email)
@@ -624,6 +626,74 @@ export function buildSeed(now = new Date()) {
       if (i % 3 === 2 && !called) { markNoticeCalled(db, n.id, r.guardianId, true, at(sentMs + 45 * 60000)); called = true; return; }
       if (i % 3 !== 2) markNoticeRead(db, n.id, r.guardianId, at(sentMs + (5 + i) * 60000));
     });
+  }
+
+  // ---------------------------------------------------------------- Phase 4 (schema v8): admissions enquiries recorded by the
+  // office (fake enquirers, phones +91-90000-00 5NN), at every stage; one visit booked for today, one new enquiry not yet
+  // contacted after three days, two waitlisted for Primary A in the same month, one declined
+  {
+    const at = (actor, date, hh = 10, mm = 0) => ({ actor, now: isoAt(date, hh, mm), today: date });
+    const nextJune = `${Number(today.slice(0, 4)) + (Number(today.slice(5, 7)) >= 6 ? 1 : 0)}-06`;
+    const dob = (years) => addDays(today, -Math.round(years * 365));
+    const enq = (n, first, last, child, years, prog, source, daysAgo, actor = ADMIN) => {
+      const d = addDays(today, -daysAgo);
+      return saveEnquiry(db, { enquirerName: `${first} ${last}`, relationship: n % 2 ? 'Mother' : 'Father', phone: fakePhone(500 + n), email: n % 3 ? fakeEmail(first, last) : '',
+        childFirstName: child, childDob: dob(years), programId: prog, startMonth: nextJune, source, notes: '', enquiredOn: d }, at(actor, d, 10, n));
+    };
+    enq(1, 'Asha', 'Notrealsen', 'Kabir', 2.5, P.pa, 'phone', 3); // new, not contacted after three days
+    enq(2, 'Vikram', 'Pretendkar', 'Meera', 2.2, P.pa, 'walkIn', 0, ACCT); // new today
+    const e3 = enq(3, 'Lata', 'Stubbington', 'Rehan', 1.8, P.td, 'referral', 9);
+    addEnquiryActivity(db, e3.id, { kind: 'call', text: 'Called back; the family will visit (sample).', on: addDays(today, -8) }, at(ADMIN, addDays(today, -8), 11, 0));
+    setEnquiryStatus(db, e3.id, { status: 'visitBooked', visitDate: today, visitTime: '11:30' }, at(ADMIN, addDays(today, -8), 11, 5));
+    const e4 = enq(4, 'Gopal', 'Fictionwala', 'Anya', 3.1, P.pa, 'website', 30);
+    addEnquiryActivity(db, e4.id, { kind: 'call', text: 'Explained the fee structure (sample).', on: addDays(today, -29) }, at(ACCT, addDays(today, -29), 12, 0));
+    setEnquiryStatus(db, e4.id, { status: 'visitBooked', visitDate: addDays(today, -20), visitTime: '10:00' }, at(ADMIN, addDays(today, -29), 12, 5));
+    setEnquiryStatus(db, e4.id, { status: 'visited' }, at(ADMIN, addDays(today, -20), 11, 0));
+    setEnquiryStatus(db, e4.id, { status: 'waitlisted', note: 'Primary A is full for June (sample).' }, at(ADMIN, addDays(today, -19), 9, 0));
+    const e5 = enq(5, 'Priya', 'Mockrishnan', 'Ishaan', 3.0, P.pa, 'referral', 21);
+    setEnquiryStatus(db, e5.id, { status: 'waitlisted' }, at(ADMIN, addDays(today, -15), 9, 0));
+    const e6 = enq(6, 'Ravi', 'Trialsen', 'Zoya', 3.6, P.pb, 'walkIn', 14);
+    addEnquiryActivity(db, e6.id, { kind: 'visit', text: 'Visited with both parents (sample).', on: addDays(today, -10) }, at(ADMIN, addDays(today, -10), 15, 0));
+    setEnquiryStatus(db, e6.id, { status: 'offered' }, at(ADMIN, addDays(today, -9), 9, 0));
+    const e7 = enq(7, 'Neha', 'Samplekar', 'Arush', 2.4, P.td, 'other', 12);
+    setEnquiryStatus(db, e7.id, { status: 'declined', note: 'Moving to another city (sample).' }, at(ADMIN, addDays(today, -5), 9, 0));
+  }
+
+  // ---------------------------------------------------------------- Phase 4 (schema v8): the inventory of materials and supplies.
+  // Two low-stock consumables, one material with missing pieces, one damaged; a few movements by the principal and teachers
+  {
+    const at = (actor, date, hh = 10, mm = 0) => ({ actor, now: isoAt(date, hh, mm), today: date });
+    const d0 = addDays(today, -40);
+    const item = (input) => saveItem(db, input, at(ADMIN, d0, 9, 0));
+    const tower = item({ name: 'Pink tower', kind: 'material', programId: P.pa, quantity: 1, unit: 'set', condition: 'good', location: 'Sensorial shelf', note: '' });
+    const beads = item({ name: 'Golden bead material', kind: 'material', programId: P.pb, quantity: 1, unit: 'set', condition: 'good', location: 'Maths shelf', note: '' });
+    const cyl = item({ name: 'Knobbed cylinders', kind: 'material', programId: P.pa, quantity: 4, unit: 'blocks', condition: 'good', location: 'Sensorial shelf', note: '' });
+    const pour = item({ name: 'Pouring jugs', kind: 'material', programId: P.td, quantity: 6, unit: 'jugs', condition: 'good', location: 'Practical life shelf', note: '' });
+    const paper = item({ name: 'Drawing paper (A4)', kind: 'consumable', programId: null, quantity: 500, unit: 'sheets', reorderLevel: 200, location: 'Store room', note: '' });
+    const soap = item({ name: 'Hand soap', kind: 'consumable', programId: null, quantity: 10, unit: 'bottles', reorderLevel: 4, location: 'Store room', note: '' });
+    const crayons = item({ name: 'Beeswax crayons', kind: 'consumable', programId: P.td, quantity: 12, unit: 'boxes', reorderLevel: 3, location: 'Toddler cupboard', note: '' });
+    item({ name: 'Child-sized chairs', kind: 'furniture', programId: P.pa, quantity: 14, unit: 'chairs', location: 'Primary A room', note: '' });
+    recordMovement(db, { itemId: paper.id, kind: 'out', reason: 'used', quantity: 220, note: 'Art week (sample)', date: addDays(today, -12) }, at(tea(ID.tPA), addDays(today, -12), 14, 0));
+    recordMovement(db, { itemId: paper.id, kind: 'out', reason: 'used', quantity: 100, date: addDays(today, -3) }, at(tea(ID.tPB), addDays(today, -3), 14, 0));
+    recordMovement(db, { itemId: soap.id, kind: 'in', reason: 'donation', quantity: 6, note: 'From a parent (sample)', date: addDays(today, -20) }, at(ADMIN, addDays(today, -20), 10, 0));
+    recordMovement(db, { itemId: soap.id, kind: 'out', reason: 'used', quantity: 13, date: addDays(today, -2) }, at(tea(ID.tTD), addDays(today, -2), 15, 0));
+    recordMovement(db, { itemId: crayons.id, kind: 'out', reason: 'used', quantity: 4, date: addDays(today, -6) }, at(tea(ID.tTD), addDays(today, -6), 15, 0));
+    recordMovement(db, { itemId: cyl.id, kind: 'check', condition: 'missingPieces', note: 'One cylinder of block 3 is missing (sample)', date: addDays(today, -4) }, at(tea(ID.tPA), addDays(today, -4), 13, 0));
+    recordMovement(db, { itemId: pour.id, kind: 'out', reason: 'damaged', quantity: 1, note: 'Cracked (sample)', date: addDays(today, -7) }, at(tea(ID.tTD), addDays(today, -7), 12, 0));
+    recordMovement(db, { itemId: beads.id, kind: 'check', condition: 'damaged', note: 'Wire of two bars bent (sample)', date: addDays(today, -1) }, at(tea(ID.tPB), addDays(today, -1), 12, 0));
+    recordMovement(db, { itemId: tower.id, kind: 'check', condition: 'worn', note: 'Paint chipped (sample)', date: addDays(today, -15) }, at(ADMIN, addDays(today, -15), 12, 0));
+  }
+
+  // ---------------------------------------------------------------- Phase 4 (schema v8): a "please send" request in Primary A that
+  // the family answered and the teacher marked received
+  {
+    const kid = db.students.find((s) => s.id === stu.Dev);
+    const d = addDays(today, -1);
+    if (kid.status === 'active') {
+      const e = addDiaryEntry(db, { studentId: kid.id, date: d, type: 'needs', data: { items: ['spareClothes'], note: '' } }, ctxAt(d, tea(ID.tPA), 10, 0));
+      acknowledgeNeed(db, e.id, ctxAt(d, par('Dev'), 18, 0));
+      markNeedReceived(db, e.id, ctxAt(today, tea(ID.tPA), 8, 50));
+    }
   }
 
   // ---------------------------------------------------------------- one ended simulated trip (previous school day)

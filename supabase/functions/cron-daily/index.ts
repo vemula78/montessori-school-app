@@ -16,7 +16,8 @@
 //   8. retry erasure clean-up (sign-in deletion, gateway scrubbing) for requests still in 'cleanup'
 //   9. photosConsentSweep: every child with live photos whose photo consent no longer holds → those photos deleting
 //  10. retention: what school.retention makes due today (counted per category even when nothing is decided); photos
-//      expire, other rows are deleted — only for categories whose period is set; every row re-checked by the command
+//      expire, other rows are deleted — only for categories whose period is set; every row re-checked by the command.
+//      Admissions enquiries (schema v8) under their fixed rule: 30 days after closing as declined/withdrawn, 12 months idle
 //  11. photosCleanup: delete the objects of 'deleting' rows (→ deleted/expired), reject uploads abandoned for 2 hours,
 //      delete objects of closed rows at once and objects without a row (or with a pending one) after 2 hours
 //  12. signInEventsPruned: sign-in activity older than 90 days is deleted (data minimisation)
@@ -194,12 +195,13 @@ Deno.serve(async (req) => {
       const plan = retentionPlan(db, today);
       const expire = [...new Set(Object.values(plan.categories).flatMap((c: any) => c.expire))];
       const deletes: Record<string, string[]> = {};
-      for (const c of Object.values(plan.categories) as any[]) for (const [col, keys] of Object.entries(c.deletes)) deletes[col] = [...new Set([...(deletes[col] || []), ...(keys as string[])])];
+      // schema v8: admissions enquiries due under their fixed rule (plan.enquiries) go in the same purge
+      for (const c of [...Object.values(plan.categories), plan.enquiries] as any[]) for (const [col, keys] of Object.entries(c.deletes)) deletes[col] = [...new Set([...(deletes[col] || []), ...(keys as string[])])];
       const due = Object.fromEntries(Object.entries(plan.categories).map(([k, c]: [string, any]) => [k, { months: c.months, students: c.students.length, due: c.due }]));
       const purged = expire.length || Object.keys(deletes).length
         ? (await runCommand('retention.purge', [{ expire, deletes }], system('cron-daily'))).result
         : { requested: 0, expired: 0, deleted: {}, skipped: 0 };
-      return { asOf: today, leftWithoutDate: plan.leftWithoutDate.length, due, purged };
+      return { asOf: today, leftWithoutDate: plan.leftWithoutDate.length, due, enquiriesDue: plan.enquiries.due, purged };
     });
 
     await step(report, only, 'photosCleanup', async () => ({ ...(await cleanupDeleting(null)), ...(await sweepPhotos(nowMs)) }));

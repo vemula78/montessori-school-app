@@ -265,7 +265,7 @@ test('permission matrix: a policy requiring two-step closes the unenrolled accou
 
 // ---------------------------------------------------------------- schema v3
 test('schema v3: dataRequests collection and school.announcement; migrate v2 → v3 adds them empty and keeps everything else', () => {
-  assert.equal(SCHEMA_VERSION, 7, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
+  assert.equal(SCHEMA_VERSION, 8, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
   assert.ok(COLLECTIONS.includes('dataRequests'));
   const v2 = seed();
   delete v2.dataRequests; delete v2.school.announcement; v2.schemaVersion = 2;

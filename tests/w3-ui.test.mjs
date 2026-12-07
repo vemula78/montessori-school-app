@@ -2,7 +2,7 @@
 // Drawn without a DOM against the seeded demo api (helpers as tests/emergency-ptm.test.mjs; the clock pinned as
 // tests/phase3-ui.test.mjs). Drafts use only record text and names, never overwrite typed text without a confirm and
 // never save; the register shows the programme's working days only and refuses everyone but the principal and the
-// programme's teachers; staff read "Parent says they will send it", never "received".
+// programme's teachers; staff read "Parent says they will send it", never "Received by the school" until they mark it (Phase 4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApi } from '../src/api/index.js';
@@ -249,7 +249,7 @@ test('today\'s list and who may print: principal and the programme teacher; neve
 });
 
 // ---------------------------------------------------------------- 3. please send
-test('please send: staff read "Parent says they will send it" in the class list, never "received"; the parent reads "You said you will send it"', async () => {
+test('please send: staff read "Parent says they will send it" in the class list, never "Received by the school" until they mark it; the parent reads "You said you will send it"', async () => {
   const api = await mkApi();
   asTeacherOf(PA)(api);
   const date = todayISO();
@@ -271,6 +271,8 @@ test('please send: staff read "Parent says they will send it" in the class list,
   html = await draw(Diary, api, {}, { program: PA, date });
   assert.match(html, /id="d-send"/);
   assert.match(html, /Parent says they will send it/);
-  assert.doesNotMatch(html, /received/i);
+  // Phase 4: the parent's answer is still never shown as receipt: this request shows the staff "Received" button (shown
+  // only while nobody has marked it), not "Received by the school" (the seed's own received request is another entry)
+  assert.match(html, new RegExp(`data-received="${need.id}"`));
   assert.doesNotMatch(html, /Family will send it/);
 });

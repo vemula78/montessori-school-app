@@ -74,6 +74,8 @@ const ROUTES = [
   { pattern: '/staff-leave', roles: ['admin'], load: () => import('./screens/staff-leave.js') },
   { pattern: '/medication', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/medication.js') },
   { pattern: '/staff-documents', roles: ['admin', 'teacher', 'accountant', 'driver'], load: () => import('./screens/staff-docs.js') },
+  { pattern: '/admissions', roles: ['admin', 'accountant'], load: () => import('./screens/admissions.js') },
+  { pattern: '/inventory', roles: ['admin', 'teacher', 'accountant'], load: () => import('./screens/inventory.js') },
   { pattern: '/account', roles: ALL, demoRoles: ALL, load: () => import('./screens/account.js') },
   // ---- real app only (the demo has no such routes) ----
   { pattern: '/privacy', roles: ALL, realOnly: true, load: () => import('./privacy.js') },

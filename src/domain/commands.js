@@ -6,7 +6,7 @@
 // Entry shape:
 //   slice      which revision-guarded slice the command writes ('ledger'|'messaging'|'calendar'|'transport'|
 //              'classroom'|'people'|'account'|'settlement'|'export'|'erasure'|'learning'|'retention'|'rights'|'care'|'setup'|'hr'|
-//              'evaluations'|'signatures'|'health'|'medication'|'staffDocs'); the server
+//              'evaluations'|'signatures'|'health'|'medication'|'staffDocs'|'admissions'|'inventory'); the server
 //              loads that slice's collections.
 //   authorize(p, db, args)   throws DomainError NOT_ALLOWED / NOT_FOUND; p = persona (see personaFor)
 //   run(db, args, ctx, p)    mutates db and returns the api result (same shape in both modes)
@@ -57,6 +57,8 @@ import * as PT from './ptm.js';
 import * as HR from './hr.js';
 import * as MD from './medication.js';
 import * as SD from './staff-docs.js';
+import * as AM from './admissions.js';
+import * as INV from './inventory.js';
 
 export const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver', parent: 'Parent' };
 export const STAFF_SEES_ALL = ['admin', 'accountant'];
@@ -540,6 +542,12 @@ export const COMMANDS = {
     authorize: (p, db, [entryId]) => { allow(p, 'parent'); mustSee(p, db, diaryEntryOf(db, entryId).studentId); },
     run: (db, [entryId], ctx) => D.acknowledgeNeed(db, entryId, ctx),
   },
+  /** markReceived(entryId) — staff (the principal or the child's teacher) record that what a "please send" entry asked for arrived. */
+  'diary.markReceived': {
+    slice: 'classroom', load: ([entryId]) => ({ diaryEntryId: String(entryId ?? '') }),
+    authorize: (p, db, [entryId]) => { allow(p, 'admin', 'teacher'); mustSee(p, db, diaryEntryOf(db, entryId).studentId); },
+    run: (db, [entryId], ctx) => D.markNeedReceived(db, entryId, ctx),
+  },
   'diary.markRead': {
     slice: 'classroom', load: ([entryId]) => ({ diaryEntryId: entryId }),
     authorize(p, db, [entryId]) {
@@ -624,6 +632,35 @@ export const COMMANDS = {
   // ---- staff documents (slice 'staffDocs'; src/domain/staff-docs.js): the principal only; a reference arrives cut to its last 4
   'staffDocs.save': { slice: 'staffDocs', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SD.saveStaffDoc(db, a || {}, ctx) },
   'staffDocs.remove': { slice: 'staffDocs', authorize: p => allow(p, 'admin'), run: (db, [id], ctx) => SD.removeStaffDoc(db, id, ctx) },
+
+  // ---- admissions enquiries (slice 'admissions'; src/domain/admissions.js): the office (principal and accountant). The child
+  // is added by the existing people.addStudent (principal); markAdmitted then links the enquiry and blanks its details.
+  'admissions.save': { slice: 'admissions', authorize: p => allow(p, 'admin', 'accountant'), run: (db, [a], ctx) => AM.saveEnquiry(db, a || {}, ctx) },
+  'admissions.addActivity': {
+    slice: 'admissions', authorize: (p, db, [id]) => { allow(p, 'admin', 'accountant'); careRow(db, 'enquiries', id, 'Enquiry'); },
+    run: (db, [id, a], ctx) => AM.addActivity(db, id, a || {}, ctx),
+  },
+  'admissions.setStatus': {
+    slice: 'admissions', authorize: (p, db, [id]) => { allow(p, 'admin', 'accountant'); careRow(db, 'enquiries', id, 'Enquiry'); },
+    run: (db, [id, a], ctx) => AM.setEnquiryStatus(db, id, a || {}, ctx),
+  },
+  'admissions.markAdmitted': {
+    slice: 'admissions', authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'enquiries', id, 'Enquiry'); },
+    run: (db, [id, studentId], ctx) => AM.markAdmitted(db, id, studentId, ctx),
+  },
+
+  // ---- inventory (slice 'inventory'; src/domain/inventory.js): the principal keeps the items; the principal or a teacher
+  // (their programmes' items and the whole school's) records stock in/out and condition checks
+  'inventory.saveItem': { slice: 'inventory', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => INV.saveItem(db, a || {}, ctx) },
+  'inventory.retire': { slice: 'inventory', authorize: p => allow(p, 'admin'), run: (db, [id], ctx) => INV.retireItem(db, id, ctx) },
+  'inventory.record': {
+    slice: 'inventory',
+    authorize(p, db, [a]) {
+      allow(p, 'admin', 'teacher');
+      if (!INV.teacherMayUse(p, careRow(db, 'inventoryItems', a && a.itemId, 'Item'))) deny('Not an item of your class');
+    },
+    run: (db, [a], ctx) => INV.recordMovement(db, a || {}, ctx),
+  },
 
   // ---- health (slice 'health'; src/domain/health.js): allergies and medical alerts, set by the principal or a parent
   /** set({studentId, allergies?, medical?, notes?}) → {studentId, name, allergies, medical, notes, updatedAt, updatedByRole}. */
@@ -1057,7 +1094,8 @@ export const COMMANDS = {
     run(db, args, ctx) {
       const plan = RT.retentionPlan(db, ctx.today);
       return { asOf: plan.asOf, leftWithoutDate: plan.leftWithoutDate,
-        categories: Object.fromEntries(Object.entries(plan.categories).map(([k, c]) => [k, { months: c.months, students: c.students.length, due: c.due }])) };
+        categories: Object.fromEntries(Object.entries(plan.categories).map(([k, c]) => [k, { months: c.months, students: c.students.length, due: c.due }])),
+        enquiries: { due: plan.enquiries.due } };
     },
   },
   /** System (cron retention step): {expire:[photoId], deletes:{collection:[key]}}, each re-checked as due today. */
@@ -1512,7 +1550,7 @@ export const SLICES = {
   // learning records are loaded per child (hints) except for system sweeps; consents are read for the photo rule
   learning: { reads: [...BASE, 'consents', ...LEARNING], writes: LEARNING },
   // the only slice whose command removes rows (retention.purge, system only); persist's allow-list matches PURGEABLE
-  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION], writes: RT.PURGEABLE },
+  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries'], writes: RT.PURGEABLE },
   // schema v4: absences reported in advance, pick-up people and the pick-up log (small tables: loaded whole)
   // ptmSlots (wave 2): meeting slots and their bookings; calendarEvents: the meeting each slot belongs to
   care: { reads: [...BASE, ...CARE, 'calendarEvents'], writes: CARE },
@@ -1528,6 +1566,9 @@ export const SLICES = {
   // schema v7: medicines a family authorises and the doses staff record; staff documents (small tables: loaded whole)
   medication: { reads: [...BASE, ...MEDICATION], writes: MEDICATION },
   staffDocs: { reads: [...BASE, 'staffDocuments'], writes: ['staffDocuments'] },
+  // schema v8: admissions enquiries (office only) and the inventory (small tables: loaded whole)
+  admissions: { reads: [...BASE, 'enquiries'], writes: ['enquiries'] },
+  inventory: { reads: [...BASE, 'inventoryItems', 'inventoryMovements'], writes: ['inventoryItems', 'inventoryMovements'] },
 };
 /** Server-only collections (not part of the Db document; consents joined it in schema v2). */
 export const SERVER_COLLECTIONS = ['invites', 'appUsers', 'erasureRequests', 'importBatches', 'importRows', 'settlementLines', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents'];

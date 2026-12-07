@@ -11,9 +11,9 @@ const keyOf = (c, r) => (KEY[c] ? KEY[c](r) : r.id);
 // Phase 3: retention.purge (slice 'retention', system only) deletes learning, diary, attendance and message rows;
 // schema v4 adds the care rows of a child who left (absences, pick-up people, pick-ups), under the attendance period;
 // schema v5 the annual Progress Reports (evaluations), under the diary period; schema v7 a child's medicines and doses,
-// under the attendance period
+// under the attendance period; schema v8 admissions enquiries (fixed rule: closed or idle)
 const DELETABLE = new Set(['calendarEvents', 'importRows', 'observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'attendance', 'messages',
-  'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'ptmSlots', 'medAuthorisations', 'medDoses']);
+  'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'ptmSlots', 'medAuthorisations', 'medDoses', 'enquiries']);
 const stable = x => JSON.stringify(x);
 
 /**
