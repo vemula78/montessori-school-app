@@ -4,8 +4,8 @@
 //   observations  observations and progress events are deleted; their photos go too (live → deleting/expired,
 //                 rows already without an object are deleted)
 //   diary         diary entries, termly reports and annual Progress Reports (evaluations) are deleted
-//   attendance    attendance rows are deleted, with the absences reported in advance, the pick-up log, the pick-up people and
-//                 parent-teacher meeting slots the child had booked
+//   attendance    attendance rows are deleted, with the absences reported in advance, the pick-up log, the pick-up people,
+//                 parent-teacher meeting slots the child had booked, and (schema v7) the medicines authorised and doses given
 //   messages      the messages of the child's conversations are deleted (the conversation row stays)
 // Never touched: fee records (the law requires them), people, consent records, the audit log, staff signatures (staff
 // data, not a child's: kept until replaced or removed; RETENTION_COVERAGE says where every collection stands).
@@ -21,7 +21,8 @@ export const RETENTION_MAX_MONTHS = 240;
 export const CATEGORIES = { photos: 'photosMonthsAfterLeaving', observations: 'observationsMonthsAfterLeaving', diary: 'diaryMonthsAfterLeaving',
   attendance: 'attendanceMonthsAfterLeaving', messages: 'messagesMonthsAfterLeaving' };
 /** Collections whose rows a retention purge may delete (the server's persist allow-list matches). */
-export const PURGEABLE = ['observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'evaluations', 'attendance', 'messages', 'leaveRequests', 'pickups', 'pickupContacts', 'ptmSlots'];
+export const PURGEABLE = ['observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'evaluations', 'attendance', 'messages', 'leaveRequests', 'pickups', 'pickupContacts', 'ptmSlots',
+  'medAuthorisations', 'medDoses'];
 /** Where each collection added after Phase 3 stands under retention: a category (deleted after a child leaves) or why it is kept. */
 export const RETENTION_COVERAGE = {
   leaveRequests: 'attendance', pickupContacts: 'attendance', pickups: 'attendance',
@@ -30,6 +31,8 @@ export const RETENTION_COVERAGE = {
   ptmSlots: 'attendance (a slot a departed child had booked is deleted with its booking)',
   paymentClaims: 'kept: fee records (the amount and bank reference a family reported), like the ledger',
   noticeFiles: 'kept with their notice (school documents, no child data); staged files unused for 24 hours are removed by the nightly job',
+  medAuthorisations: 'attendance', medDoses: 'attendance',
+  staffDocuments: 'kept: staff data, not a child\'s; a removed row stays marked removed (owner decision pending on a period)',
 };
 
 /** 'YYYY-MM-DD' + n months, the day clamped to the month's end (31-Jan + 1 → 28/29-Feb). */
@@ -90,7 +93,7 @@ export function retentionPlan(db, today) {
     if (cat === 'diary') { put('diaryEntries', of('diaryEntries').map(x => x.id)); put('reports', of('reports').map(x => x.id)); put('evaluations', of('evaluations').map(x => x.id)); }
     if (cat === 'attendance') {
       put('attendance', of('attendance').map(x => `${x.date}|${x.studentId}`));
-      for (const c of ['leaveRequests', 'pickups', 'pickupContacts']) put(c, of(c).map(x => x.id));
+      for (const c of ['leaveRequests', 'pickups', 'pickupContacts', 'medDoses', 'medAuthorisations']) put(c, of(c).map(x => x.id));
       put('ptmSlots', (db.ptmSlots || []).filter(x => x.booking && ids.has(x.booking.studentId)).map(x => x.id));
     }
     if (cat === 'messages') {
