@@ -15,7 +15,7 @@ const TIPS = {
     'Go on a sound walk at home or in the garden and take turns naming what you can hear.',
     'Collect a few leaves or stones and sort them by size, from smallest to biggest.',
     'Put two or three household things with different textures in a cloth bag and let your child guess by touch.',
-    'Play a smell game with safe kitchen items such as a slice of orange or a pinch of a spice, eyes closed.',
+    'Play a smell game with safe kitchen items such as a slice of orange or a mint leaf, eyes closed.',
     'Line up spoons or bowls from small to large and talk about which is longer, heavier or lighter.',
   ],
   language: [
