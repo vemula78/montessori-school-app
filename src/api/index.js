@@ -52,6 +52,7 @@ import { slotsFor } from '../domain/ptm.js';
 import { leaveBalances, staffAwayOn, approvalRule, countLeaveDays } from '../domain/hr.js';
 import * as MD from '../domain/medication.js';
 import * as SD from '../domain/staff-docs.js';
+import { analyticsDashboard } from '../domain/analytics.js';
 import { totp, verifyTotp, randomSecret, otpauthUri, secondsLeft } from './totp.js';
 
 export { buildPersonas };
@@ -885,8 +886,17 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     remove: cmd('staffDocs.remove'),
   };
 
+  // ---- principal analytics (Phase 4): read-only figures of one academic year (src/domain/analytics.js)
+  const analytics = {
+    /** dashboard({academicYearId?}) → analyticsDashboard(): the principal every section; the accountant the fee section only (the others null). */
+    dashboard: op(({ academicYearId } = {}) => {
+      const p = allow('admin', 'accountant'); const d = db();
+      return analyticsDashboard(d, { academicYearId: academicYearId || d.school.currentAcademicYearId, today: today(), sections: p.role === 'admin' ? undefined : ['fees'] });
+    }),
+  };
+
   return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
-    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, analytics, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1478,7 +1488,7 @@ export function createApi(opts = {}) {
     session, people, setup: surface.setup, notices, threads, calendar, transport, fees, attendance, diary, care: surface.care, audit, admin,
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
-    medication: surface.medication, staffDocs: surface.staffDocs,
+    medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics,
     /** test hook */
     _storage: () => storage,
   };

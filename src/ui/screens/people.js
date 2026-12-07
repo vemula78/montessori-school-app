@@ -41,6 +41,7 @@ export async function render(ctx) {
       <div class="seg">${STATUS_FILTERS.map(([k, l]) => `<a href="${esc(ctx.href('/people', { ...query, status: k }))}"${k === status ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</div>
       ${query.guardian ? `<a class="btn sm" href="${esc(ctx.href('/people', { status }))}">All families</a>` : ''}
       <span class="muted">${esc(shown.length)} shown</span></div>
+    <p><small>Print ID cards for a class: ${programs.filter((p) => p.active !== false).map((p) => `<a href="${esc(ctx.href(`/print/id-cards/${p.id}`))}">${esc(p.name)}</a>`).join(' &middot; ')}</small></p>
     ${shown.length ? `<div class="tablewrap"><table><thead><tr><th>Child</th><th>Adm. no</th><th>Class</th><th>Level</th><th>Status</th><th>School bus</th><th>Parents</th></tr></thead><tbody>
       ${shown.map((s) => `<tr><td><a href="${esc(ctx.href(`/people/${s.id}`))}">${esc(s.name)}</a></td><td>${esc(s.admissionNo || DASH)}</td><td>${esc(s.programName)}</td><td>${s.level ? esc(LEVEL_LABEL[s.level] || s.level) : s.status === 'active' ? badge('Not set', 'warn') : DASH}</td><td>${statusBadge(s)}</td>
         <td>${esc(busText(routes, s))}</td><td>${esc(parentsOf(s).map((g) => g.name).join(', ') || DASH)}</td></tr>`).join('')}
@@ -57,7 +58,7 @@ async function child(ctx) {
   const [programs, routes, guardians] = await Promise.all([api.people.programs(), api.transport.routes(), api.people.guardians()]);
   const mine = guardians.filter((g) => (s.guardianIds || []).includes(g.id));
   const today = todayISO();
-  ctx.el.innerHTML = `${pageHead(s.name, `Admission ${s.admissionNo || DASH} · born ${fdate(s.dob)} · ${s.programName}`, `<a class="btn" href="${esc(ctx.href(`/print/emergency/${s.id}`))}">Emergency card</a><a class="btn" href="${esc(ctx.href('/people'))}">All children</a>`)}
+  ctx.el.innerHTML = `${pageHead(s.name, `Admission ${s.admissionNo || DASH} · born ${fdate(s.dob)} · ${s.programName}`, `<a class="btn" href="${esc(ctx.href(`/print/emergency/${s.id}`))}">Emergency card</a>${s.status === 'active' ? `<a class="btn" href="${esc(ctx.href(`/print/id-card/${s.id}`))}">ID card</a><a class="btn" href="${esc(ctx.href(`/print/letter/bonafide/${s.id}`))}">Bonafide letter</a>` : s.leftOn ? `<a class="btn" href="${esc(ctx.href(`/print/letter/leaving/${s.id}`))}">Leaving certificate</a>` : ''}<a class="btn" href="${esc(ctx.href('/people'))}">All children</a>`)}
     <div class="grid cols-2">
       <form class="card stack" id="pp-form" novalidate><h2>Class, level, bus stop and status</h2>
         <label class="field"><span class="lbl">Class</span><select name="programId">${options(openOnly(programs, s.programId).map((p) => ({ value: p.id, label: p.name })), s.programId)}</select></label>

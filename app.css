@@ -615,3 +615,25 @@ dd { overflow-wrap: anywhere; }
 .reg-today .reg-box { height: 28px; min-width: 90px; }
 .reg-month .reg-box { height: 22px; min-width: 18px; }
 .reg-note { font-size: .76rem; margin: 8px 0 0; }
+/* identity cards, eight to an A4 sheet with dashed cut lines (screens/id-cards.js), and letters (screens/letters.js) */
+.idsheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 85.6mm), 1fr)); max-width: 794px; margin: 0 auto 16px; border-top: 1px dashed var(--field); border-left: 1px dashed var(--field); }
+.idcard { position: relative; background: var(--paper); color: var(--ink); min-height: 54mm; padding: 8px 10px; border-right: 1px dashed var(--field); border-bottom: 1px dashed var(--field); display: flex; flex-direction: column; gap: 4px; font-size: .8rem; overflow: hidden; }
+.idcard-head { display: flex; flex-direction: column; border-bottom: 2px solid var(--clay); padding-bottom: 3px; }
+.idcard-head strong { font-family: var(--font-display); font-size: .95rem; }
+.idcard-name { font-weight: 900; font-size: 1rem; }
+.idcard-t { width: 100%; min-width: 0; border-collapse: collapse; }
+.idcard-t th, .idcard-t td { padding: 1px 4px 1px 0; text-align: left; font-size: .78rem; background: transparent; border: 0; text-transform: none; letter-spacing: 0; white-space: normal; }
+.idcard-foot { margin-top: auto; font-size: .7rem; color: var(--ink-soft); }
+.idcard-demo { position: absolute; right: 6px; bottom: 4px; font-size: .62rem; font-weight: 900; color: var(--berry); }
+.letter { background: var(--paper); color: var(--ink); max-width: 794px; margin: 0 auto; padding: 28px 32px; border: 1px solid var(--line); border-radius: var(--radius); position: relative; line-height: 1.6; }
+.letter .stamp { display: block; width: fit-content; margin: 0 auto 10px; border: 3px solid var(--berry); color: var(--berry); font-weight: 900; padding: 6px 10px; border-radius: 8px; font-size: .78rem; }
+.letter-head { text-align: center; border-bottom: 2px solid var(--clay); padding-bottom: 8px; margin-bottom: 14px; }
+.letter-school { font-family: var(--font-display); font-size: 1.4rem; }
+.letter-contact { font-size: .82rem; color: var(--ink-soft); }
+.letter-title { text-align: center; font-size: 1.2rem; letter-spacing: .08em; text-transform: uppercase; margin: 18px 0; color: var(--ink); }
+.letter-t { width: 100%; min-width: 0; border-collapse: collapse; margin: 0 0 12px; }
+.letter-t th, .letter-t td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; background: transparent; text-transform: none; letter-spacing: 0; font-size: .9rem; white-space: normal; }
+.letter-sign { display: flex; justify-content: space-between; gap: 24px; margin-top: 48px; flex-wrap: wrap; }
+.letter-signer { min-width: 160px; border-top: 1px solid var(--ink); padding-top: 4px; position: relative; }
+.letter-sigimg { position: absolute; bottom: 100%; left: 0; height: 56px; }
+.letter-sigimg img { max-height: 56px; max-width: 180px; }

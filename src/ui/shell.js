@@ -16,6 +16,7 @@ const N = {
   fees: { path: '/fees', label: 'Fees', icon: 'rupee' },
   structures: { path: '/fees/structures', label: 'Fee structures', icon: 'receipt' },
   reports: { path: '/reports', label: 'Reports', icon: 'chart' },
+  analytics: { path: '/analytics', label: 'Analytics', icon: 'chart' },
   audit: { path: '/audit', label: 'Audit log', icon: 'shield' },
   children: { path: '/people', label: 'Children & families', icon: 'users', short: 'Children' },
   myLeave: { path: '/my-leave', label: 'My leave', icon: 'calendar' },
@@ -32,9 +33,9 @@ const N = {
 };
 
 export const NAV = {
-  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'audit', 'children', 'setup', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
+  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'analytics', 'audit', 'children', 'setup', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
   teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'myLeave', 'myDocs'],
-  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'calendar', 'myLeave', 'myDocs', 'audit'],
+  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'analytics', 'calendar', 'myLeave', 'myDocs', 'audit'],
   parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees', 'medication'],
   driver: ['home', 'trip', 'calendar', 'myLeave', 'myDocs'],
 };
