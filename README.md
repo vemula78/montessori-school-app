@@ -232,6 +232,42 @@ One migration (`0013_medication_staff_documents.sql`, **not yet applied to the c
   `tests/w3-data.test.mjs`, pgTAP `b2_*` in `supabase/tests/rls.test.sql`, four permission-matrix read rows and three
   action rows, `tests-supabase/w3.test.mjs`.
 
+### Phase 4: admissions enquiries, inventory, "please send" received (schema v8, migration 0014)
+
+One migration (`0014_admissions_inventory.sql`, **not yet applied to the cloud**); no privacy-notice change (enquiries
+come from families who are not yet in the app, and they are told what is kept by the note on the enquiry screen).
+
+- **Admissions enquiries** (`src/domain/admissions.js`, slice `admissions`, collection `enquiries`). Office only: the
+  principal and the accountant record an enquiry (enquirer, relationship, phone, optional email, child's first name and
+  date of birth, programme, wanted start month, source, notes), log calls, visits and notes (the first call moves a new
+  enquiry to contacted), and move it through new → contacted → visit booked (date and time) → visited → offered /
+  waitlisted → declined / withdrawn (a closed one can be reopened). Admitted is set only by **Admit** (the principal):
+  the existing `people.addStudent` creates the child and guardian, then `admissions.markAdmitted` keeps only the link
+  and blanks the enquirer's and child's details, notes and activity log (a CHECK in 0014 refuses an admitted row that
+  still holds them). The two commands are not one transaction; a failed link is retried from the enquiry. Waitlist:
+  positions per programme and start month, oldest enquiry first. Seats: a programme's capacity (set in Setup) minus
+  active children, offered and waitlisted. Retention (cron-daily, fixed rule, no setting): deleted 30 days after closing
+  as declined/withdrawn, or after 12 months with nothing done; admitted ones keep only the link. Never in a family
+  export. Audit entity `enquiry` (status and ids only, never names) is readable by the office. Screen `#/admissions`:
+  list with status, programme and month filters, detail with the activity log and the "what we keep" note, waitlist and
+  seats. The principal's home shows visits booked today and enquiries not contacted within 2 days. RLS: the principal
+  and the accountant; teachers, drivers and parents nothing.
+- **Inventory** (`src/domain/inventory.js`, slice `inventory`, collections `inventoryItems`, `inventoryMovements`).
+  Items: material, consumable, furniture or other, for one programme or the whole school, with unit, place kept, a
+  reorder level (consumables) and a condition (materials: good, worn, damaged, missing pieces). The quantity is set when
+  an item is added and then changes only by movements: stock in (bought, donated), stock out (used up, damaged, lost) —
+  never below 0 — and condition checks; each movement keeps before/after. The principal adds, edits and removes items;
+  a teacher records movements for their programmes' items and the whole school's; the accountant reads. No prices.
+  Lists: low on stock (at or below the reorder level) and needs repair (damaged or missing pieces); the principal's home
+  shows their counts. Screen `#/inventory`. RLS: the principal and the accountant all; a teacher their programmes' and
+  the whole school's items and those items' movements; drivers and parents nothing. Kept under retention (school
+  property, no personal data).
+- **"Please send" received** (no new table): `diary.markReceived` (the principal or the child's teacher) stamps
+  `receivedAt`/`receivedBy` on a "please send" diary entry, once, whatever the parent answered. Staff see a Received
+  button, then "Received by the school (time, name)"; the parent sees "Received by the school" and the home reminder goes.
+- Tests: `tests/w4-admissions.test.mjs`, `tests/w4-inventory.test.mjs`, `tests/w4-please-send.test.mjs`, pgTAP `p4_*`
+  in `supabase/tests/rls.test.sql`, three permission-matrix read rows and four action rows, `tests-supabase/w4.test.mjs`.
+
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.
