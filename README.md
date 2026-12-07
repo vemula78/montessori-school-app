@@ -74,6 +74,14 @@ scripts/      dev server, scan, domain sync, seed/first-run SQL generators, mock
   names, ages in months), loaded idempotently by key; the school's own list by CSV (`api.curriculum.previewCsv` then
   `importCsv`: preview shows counts that add up and every duplicate or rejected line with its reason; a repeat is
   never a silent update). Presentations are retired, never deleted.
+- **Next lessons** (Learning > Next lessons, principal and teachers; parents never see it): a read-only suggestion
+  from `src/domain/next-lessons.js`. Per child and area: what the child is working on now (latest status introduced
+  or practising) and the next active presentations the child has no record of, in sequence order (a blank sequence,
+  stored as 0, comes after the numbered ones; ties by name). An age range is applied only when the child's date of
+  birth and the range are both stated; out-of-range presentations are listed as "later" (too young / past the range),
+  not hidden. Per class: children whose very next presentation is the same (a small-group lesson), and children with
+  no progress recorded in an area for more than 14/30/60 days (default 30), measured from the latest record of each
+  presentation (the only date the progress state keeps). "Record" opens the Progress tab's own form, pre-filled.
 - **Photos**: one child per photo (the teacher ticks "only this child is in the frame"), only with photo consent
   (every guardian using the app agrees, per child, at sign-up or in Settings). The browser shrinks to 1024 px and
   re-saves as JPEG (`src/ui/photo-prep.js`), which drops EXIF/GPS, and refuses rather than uploads if it cannot decode.

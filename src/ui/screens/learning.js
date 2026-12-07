@@ -8,10 +8,11 @@ import { AREA_KEYS, AREA_LABEL, STATUS_KEYS, STATUS_LABEL, STATUS_KIND, TERM_NAM
 import { photoImg, loadPhotos } from '../photo-view.js';
 import { preparePhoto, sizeText } from '../photo-prep.js';
 import { renderCurriculum } from './learning-curriculum.js';
+import { renderNextLessons } from './learning-next.js';
 import { isRealMode } from '../mode.js';
 import { yearText } from '../eval-labels.js';
 
-const TABS = [['observations', 'Observations'], ['progress', 'Progress'], ['reports', 'Reports'], ['curriculum', 'Curriculum']];
+const TABS = [['observations', 'Observations'], ['progress', 'Progress'], ['next', 'Next lessons'], ['reports', 'Reports'], ['curriculum', 'Curriculum']];
 
 // ---------------------------------------------------------------- photo helpers
 // the real app's parents choose photos in Settings > My privacy choices; the demo has no such page (consents come from the sample data)
@@ -431,6 +432,7 @@ async function staffView(ctx) {
   const host = ctx.el.querySelector('#l-body');
   if (tab === 'observations') await observationsTab(ctx, host, { programId, students });
   else if (tab === 'progress') await progressTab(ctx, host, { programId, students });
+  else if (tab === 'next') await renderNextLessons(ctx, host, { programId, students, recordForm });
   else if (tab === 'reports') await reportsTab(ctx, host, { programId, students });
   else await renderCurriculum(ctx, host);
 }

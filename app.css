@@ -520,6 +520,7 @@ dd { overflow-wrap: anywhere; }
 .lrow:last-child { border-bottom: 0; }
 .lrow.retired { color: var(--ink-soft); }
 .lrow .lname { font-weight: 800; overflow-wrap: anywhere; }
+.nl-kids { gap: 6px; } .nl-kids .chip { min-height: var(--tap); }
 .lbox { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
 .lhead { padding: 8px 12px; background: var(--tint); font-size: .74rem; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-soft); }
 .upload-status { font-size: .84rem; font-weight: 700; color: var(--ink-soft); min-height: 1.3em; }
