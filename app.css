@@ -389,7 +389,7 @@ tr.row-mute td { color: var(--ink-soft); text-decoration: line-through; }
 .att-opts { display: flex; gap: 4px; }
 .att-opts label { cursor: pointer; }
 .att-opts input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.att-opts span { display: inline-flex; min-width: 44px; min-height: 40px; align-items: center; justify-content: center; border: 1.5px solid var(--line); border-radius: 10px; font-weight: 800; font-size: .8rem; padding: 0 8px; background: var(--paper); }
+.att-opts span { display: inline-flex; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; border: 1.5px solid var(--line); border-radius: 10px; font-weight: 800; font-size: .8rem; padding: 0 8px; background: var(--paper); }
 .att-opts input:checked + span.p { background: var(--sage-ink); border-color: var(--sage-ink); color: #fff; }
 .att-opts input:checked + span.a { background: var(--berry); border-color: var(--berry); color: #fff; }
 .att-opts input:checked + span.l { background: var(--mustard); border-color: var(--mustard); color: var(--ink); }
@@ -397,6 +397,7 @@ tr.row-mute td { color: var(--ink-soft); text-decoration: line-through; }
 .att-opts input:focus-visible + span { outline: 3px solid var(--sky); outline-offset: 2px; }
 .att-opts input:disabled + span { opacity: .45; cursor: not-allowed; }
 .att-opts label:has(input:disabled) { cursor: not-allowed; }
+@media (max-width: 599px) { .att-row { grid-template-columns: minmax(0, 1fr); } .att-opts label { flex: 1; } .att-opts span { width: 100%; padding: 0 4px; } }
 .diary-entry { border-left: 5px solid var(--clay); padding: 10px 12px; background: var(--paper); border-radius: 10px; border-top: 1px solid var(--line); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .diary-entry.meal { border-left-color: var(--sun-deep); }
 .diary-entry.sleep { border-left-color: var(--sky); }

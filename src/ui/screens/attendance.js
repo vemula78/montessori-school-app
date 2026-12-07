@@ -3,7 +3,8 @@ import { todayISO, addDays, isISODate } from '../../domain/dates.js';
 import { esc, empty, pageHead, fdate, ftime, fullName, options, attempt, indexBy, toast, notifyQuota, DASH } from '../components.js';
 import { loadAlerts, alertsUnavailable, healthBadge, wireHealthBadges } from '../health-alerts.js';
 
-const OPTS = [['present', 'P', 'p', 'Present'], ['absent', 'A', 'a', 'Absent'], ['late', 'L', 'l', 'Late'], ['leave', 'Lv', 'v', 'On leave']];
+// the buttons show the whole word (letters alone were cryptic during roll call on a phone); on a phone they sit under the name
+const OPTS = [['present', 'p', 'Present'], ['absent', 'a', 'Absent'], ['late', 'l', 'Late'], ['leave', 'v', 'Leave']];
 const SNAPSHOT_DAYS = 60; // the real app loads attendance of the last 60 days (my_snapshot, migration 0003)
 
 // Marks not saved yet, per device (a back gesture or a discarded tab must not lose a half-taken register): student ids and
@@ -105,12 +106,11 @@ export async function render(ctx) {
         const pick = r.status || (OPTS.some(([v]) => v === draft[r.studentId]) ? draft[r.studentId] : null) || (bus ? 'present' : null) || (lv ? 'leave' : null);
         const busNote = bus ? `<br><small${r.status === 'absent' || r.status === 'leave' ? ' class="badge bad"' : ''}><strong>Came by bus</strong> ${ftime(bus)}${r.status === 'absent' || r.status === 'leave' ? ' but marked away: check where the child is' : ''}</small>` : '';
         return `<div class="att-row"><div><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(r.studentId))}</div><small>last 14 days: ${sc(sm, 'present')} present, ${sc(sm, 'absent')} absent</small>${busNote}${lv ? `<br><small><strong>Absence reported</strong>${lv.reason ? `: ${esc(lv.reason)}` : ''}${r.status ? '' : ' (pre-ticked; save to record)'}</small>` : ''}</div>
-          <div class="att-opts" role="radiogroup" aria-label="Attendance for ${esc(fullName(s))}">${OPTS.map(([val, short, cls, label]) => `<label title="${label}"><input type="radio" name="st-${esc(r.studentId)}" value="${val}"${pick === val ? ' checked' : ''}><span class="${cls}">${short}</span></label>`).join('')}</div></div>`;
+          <div class="att-opts" role="radiogroup" aria-label="Attendance for ${esc(fullName(s))}">${OPTS.map(([val, cls, label]) => `<label><input type="radio" name="st-${esc(r.studentId)}" value="${esc(val)}"${pick === val ? ' checked' : ''}><span class="${esc(cls)}">${esc(label)}</span></label>`).join('')}</div></div>`;
       }).join('')}
     </div>
     <div class="sticky-actions row"><button type="button" class="btn" id="a-allp">Mark the rest present</button><button type="submit" class="btn primary">Save attendance</button>
-      <small id="a-unsaved" role="status">${unsavedText(rows.filter((r) => { const v = draft[r.studentId]; return v && v !== r.status; }).length)}</small>
-      <small>P present &middot; A absent &middot; L late &middot; Lv on leave</small></div></fieldset></form>` : empty('No children in this programme')}`;
+      <small id="a-unsaved" role="status">${unsavedText(rows.filter((r) => { const v = draft[r.studentId]; return v && v !== r.status; }).length)}</small></div></fieldset></form>` : empty('No children in this programme')}`;
 
   const go = (patch) => ctx.setQuery({ program: programId, date, ...patch });
   ctx.el.querySelector('#a-prog')?.addEventListener('change', (e) => go({ program: e.target.value }));
