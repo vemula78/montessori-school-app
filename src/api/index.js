@@ -964,7 +964,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       const p = invSee(); const d = db();
       const i = invItems(d, p).find(x => x.id === id);
       if (!i) throw new ApiError('NOT_FOUND', 'Item not found');
-      return { ...invRow(d, p)(i), movements: d.inventoryMovements.filter(m => m.itemId === id).map(m => ({ ...m, label: m.kind === 'check' ? INV.MOVEMENT_LABELS.check : INV.MOVEMENT_LABELS[m.reason],
+      return { ...invRow(d, p)(i), movements: d.inventoryMovements.filter(m => m.itemId === id).map(m => ({ ...m, label: m.kind === 'check' ? INV.MOVEMENT_LABELS.check : INV.MOVEMENT_LABELS[m.reason], conditionLabel: INV.conditionLabel(m.condition),
         byName: fullName(byId(d.staff, m.by)) })).sort((a, b) => (`${a.date} ${a.at}` < `${b.date} ${b.at}` ? 1 : -1)) };
     }),
     /** attention() → {low, repair, total} — principal (home: Needs attention). */

@@ -68,7 +68,7 @@ async function parentHome(ctx) {
   let urgent = [];
   try { urgent = await api.notices.urgentUnread(); } catch { /* the notice list still shows them */ }
   // "please send" requests from the diary (#83) of the last week that the family has not answered; answered in the diary
-  const send = (db.diaryEntries || []).filter((e) => e.type === 'needs' && !e.ackAt && e.date >= addDays(today, -7) && kids.some((k) => k.id === e.studentId && k.status === 'active'));
+  const send = (db.diaryEntries || []).filter((e) => e.type === 'needs' && !e.ackAt && !e.receivedAt && e.date >= addDays(today, -7) && kids.some((k) => k.id === e.studentId && k.status === 'active'));
 
   const cards = [];
   for (const k of kids) {
@@ -221,6 +221,9 @@ async function adminHome(ctx) {
   try { leavePending = await api.hr.pendingCount(); away = await api.hr.awayToday(); } catch { /* the Staff leave page shows them */ }
   let docs = null;
   try { docs = await api.staffDocs.attention(); } catch { /* the Staff documents page shows them */ }
+  let enq = null, inv = null; // Phase 4: admissions enquiries and the inventory (their own pages show them)
+  try { enq = await api.admissions.attention(); } catch { /* the Admissions page shows them */ }
+  try { inv = await api.inventory.attention(); } catch { /* the Inventory page shows them */ }
   const evs = await upcomingEvents(ctx);
   const notices = indexBy(db.notices);
   const awaiting = db.noticeReceipts.filter((r) => notices.get(r.noticeId)?.requiresAck && !r.ackAt);
@@ -247,6 +250,9 @@ async function adminHome(ctx) {
     docs && docs.total > 0 && (docs.expired + docs.expiring
       ? [ctx.href('/staff-documents', { filter: 'expiring' }), 'shield', `${plural(docs.expired + docs.expiring, 'staff document', 'staff documents')} expired or expiring within 30 days${docs.missing ? `, ${docs.missing} missing` : ''}`]
       : [ctx.href('/staff-documents', { filter: 'missing' }), 'shield', `${plural(docs.missing, 'driver', 'drivers')} with no valid driving licence on record`]),
+    enq && enq.visitsToday && [ctx.href('/admissions', { status: 'visitBooked' }), 'users', `${plural(enq.visitsToday, 'admissions visit', 'admissions visits')} booked for today`],
+    enq && enq.notContacted && [ctx.href('/admissions', { status: 'new' }), 'users', `${plural(enq.notContacted, 'enquiry', 'enquiries')} not contacted within 2 days`],
+    inv && inv.total > 0 && [ctx.href('/inventory', { filter: inv.low ? 'low' : 'repair' }), 'check', `Inventory: ${plural(inv.low, 'item', 'items')} low on stock, ${plural(inv.repair, 'material', 'materials')} needing repair`],
     openRequests && [ctx.href('/admin', { tab: 'requests' }), 'shield', `${plural(openRequests, 'open data request', 'open data requests')} (privacy law: answer promptly)`],
     undecided && ['#/settings', 'shield', `${plural(undecided, 'kind of record has', 'kinds of record have')} no retention period yet, so nothing of that kind is ever deleted`],
     leftNoDate && [ctx.href('/people', { status: 'nodate' }), 'users', `${plural(leftNoDate, 'child', 'children')} left without a leaving date (needed for deleting their records on time)`],

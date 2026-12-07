@@ -23,6 +23,8 @@ const N = {
   medication: { path: '/medication', label: 'Medicines', icon: 'check' },
   staffDocs: { path: '/staff-documents', label: 'Staff documents', icon: 'shield', short: 'Documents' },
   myDocs: { path: '/staff-documents', label: 'My documents', icon: 'shield', short: 'Documents' },
+  admissions: { path: '/admissions', label: 'Admissions', icon: 'users' },
+  inventory: { path: '/inventory', label: 'Inventory', icon: 'check' },
   setup: { path: '/setup', label: 'Staff, classes & routes', icon: 'gear', short: 'Set-up' },
   administration: { path: '/admin', label: 'Administration', icon: 'users', short: 'Admin' },
   settings: { path: '/settings', label: 'Settings', icon: 'gear' },
@@ -32,9 +34,9 @@ const N = {
 };
 
 export const NAV = {
-  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'audit', 'children', 'setup', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
-  teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'myLeave', 'myDocs'],
-  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'calendar', 'myLeave', 'myDocs', 'audit'],
+  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'audit', 'children', 'admissions', 'inventory', 'setup', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
+  teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'inventory', 'myLeave', 'myDocs'],
+  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'calendar', 'admissions', 'inventory', 'myLeave', 'myDocs', 'audit'],
   parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees', 'medication'],
   driver: ['home', 'trip', 'calendar', 'myLeave', 'myDocs'],
 };
@@ -49,7 +51,7 @@ export const isTouchRole = (role) => role === 'parent' || role === 'driver';
 // Teachers keep the rail on a wide screen but get the bottom tab bar on a phone: seven tabs fit in one row, so the
 // calendar stays in the rail and on the home page (Coming up), and Progress Reports in the rail and on Learning.
 const PHONE_TABS = (role) => role === 'teacher';
-const PHONE_TAB_SKIP = new Set(['/calendar', '/evaluations', '/my-leave', '/medication', '/staff-documents']);
+const PHONE_TAB_SKIP = new Set(['/calendar', '/evaluations', '/my-leave', '/medication', '/staff-documents', '/inventory']);
 // A parent's phone tab bar keeps its seven tabs: Medicines opens from each child's card on the home page.
 const TOUCH_TAB_SKIP = { parent: new Set(['/medication']) };
 export function navFor(role, real = false, { noBus = false } = {}) {
