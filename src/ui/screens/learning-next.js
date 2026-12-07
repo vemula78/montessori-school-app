@@ -48,9 +48,8 @@ export async function renderNextLessons(ctx, host, { programId, students, record
       <p class="muted" style="margin:0">Suggestions follow the curriculum's sequence in each area and each child's age. Choose a child to see more and record a lesson.</p>
       <h2 style="margin:0">Ready for a small-group lesson</h2>
       ${cls.groups.length ? `<div class="lbox">${cls.groups.map((g) => `<div class="lrow"><div><div class="lname">${esc(g.presentation.name)}</div>
-        <small>${esc(AREA_LABEL[g.area] || g.area)}${rangeText(g.presentation) ? ` &middot; ${esc(rangeText(g.presentation))}` : ''}</small>
-        <div class="row nl-kids" style="margin-top:6px">${g.studentIds.map(childLink).join('')}</div></div>
-        <div>${badge(`${g.studentIds.length} ${g.studentIds.length === 1 ? 'child' : 'children'}`, g.studentIds.length > 1 ? 'ok' : 'mute')}</div></div>`).join('')}</div>`
+        <small>${esc(AREA_LABEL[g.area] || g.area)}${rangeText(g.presentation) ? ` &middot; ${esc(rangeText(g.presentation))}` : ''} &middot; ${badge(`${g.studentIds.length} ${g.studentIds.length === 1 ? 'child' : 'children'}`, g.studentIds.length > 1 ? 'ok' : 'mute')}</small>
+        <div class="row nl-kids" style="margin-top:6px">${g.studentIds.map(childLink).join('')}</div></div></div>`).join('')}</div>`
         : empty('Nothing suggested', 'Every child has been introduced to every presentation that suits their age.')}
       <h2 style="margin:0">Not seen recently</h2>
       <p class="muted" style="margin:0">No progress recorded in the area for more than ${esc(days)} days, or none yet.</p>
