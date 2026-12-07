@@ -17,7 +17,7 @@ before(async () => {
 
 test('a teacher applies for leave; only the teacher and the principal read it; the principal approves; the accountant then reads its dates without the reason', async () => {
   const snap = await snapshot(tpa);
-  assert.equal(snap.schemaVersion, 6);
+  assert.equal(snap.schemaVersion, 7);
   const lwp = snap.leaveTypes.find(t => t.code === 'LWP');
   assert.ok(lwp, 'the seeded type with no limit');
   const from = plusDays(istToday(), 40), to = plusDays(from, 6); // a week: clear of the seed's requests, and it has working days
