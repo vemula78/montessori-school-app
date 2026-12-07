@@ -10,7 +10,7 @@
 // the backend replaces this with a database transaction and sequence.
 // The backend is injected ({getItem, setItem}) so tests use a Map; the browser passes localStorage.
 
-import { SCHEMA_VERSION, RETENTION_KEYS, V5_COLLECTIONS, V5_SCHOOL_KEYS, V6_COLLECTIONS } from './schema.js';
+import { SCHEMA_VERSION, RETENTION_KEYS, V5_COLLECTIONS, V5_SCHOOL_KEYS, V6_COLLECTIONS, V7_COLLECTIONS } from './schema.js';
 import { DomainError } from '../domain/ids.js';
 import { appendAudit } from '../domain/audit.js';
 import { validateDb, checkStructure } from '../domain/validate.js';
@@ -19,8 +19,8 @@ import { validateDb, checkStructure } from '../domain/validate.js';
 // visitor empty Learning lists, so a fresh key gives every demo visitor the full sample data instead.
 // v4: absences and pick-up (11-Oct-2026), for the same reason. v5: wave 2 (progress reports, signatures, school settings;
 // 24-Oct-2026).
-export const DB_KEY = 'montessori.db.v7';
-export const OLD_DB_KEYS = ['montessori.db.v1', 'montessori.db.v2', 'montessori.db.v3', 'montessori.db.v4', 'montessori.db.v5', 'montessori.db.v6'];
+export const DB_KEY = 'montessori.db.v8';
+export const OLD_DB_KEYS = ['montessori.db.v1', 'montessori.db.v2', 'montessori.db.v3', 'montessori.db.v4', 'montessori.db.v5', 'montessori.db.v6', 'montessori.db.v7'];
 export const CORRUPT_PREFIX = 'montessori.db.corrupt.';
 export const APPROX_QUOTA_BYTES = 5 * 1024 * 1024;
 
@@ -41,7 +41,7 @@ export function memoryBackend(map = new Map()) {
  * null (not decided). v2 -> v3 (administration): dataRequests = [], school.announcement = null.
  * v3 -> v4 (care): leaveRequests, pickupContacts, pickups = []. v4 -> v5 (wave 2): the v5 collections = [], the v5 school
  * settings null (students keep no level until the principal sets one). v5 -> v6 (staff leave): leaveTypes,
- * staffLeaveRequests, leaveAdjustments = []. Nothing is dropped or rewritten. Never throws on a malformed document: checkStructure reports it.
+ * staffLeaveRequests, leaveAdjustments = []. v6 -> v7 (batch 2): medAuthorisations, medDoses, staffDocuments = []. Nothing is dropped or rewritten. Never throws on a malformed document: checkStructure reports it.
  * Newer versions are refused by parse().
  */
 export function migrate(db) {
@@ -68,6 +68,10 @@ export function migrate(db) {
   if (db.schemaVersion === 5) {
     for (const c of V6_COLLECTIONS) if (!Array.isArray(db[c])) db[c] = [];
     db.schemaVersion = 6;
+  }
+  if (db.schemaVersion === 6) {
+    for (const c of V7_COLLECTIONS) if (!Array.isArray(db[c])) db[c] = [];
+    db.schemaVersion = 7;
   }
   if (db.schemaVersion === SCHEMA_VERSION) return db;
   throw new DomainError('STORAGE_CORRUPT', `No migration from schemaVersion ${db.schemaVersion}`);

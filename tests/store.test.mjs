@@ -154,7 +154,7 @@ const v1Blob = () => {
   return d;
 };
 
-test('DB_KEY v7: returning demo visitors get the staff-leave sample data (leave types, requests, opening balances); migrate() alone would leave those lists empty', () => assert.equal(DB_KEY, 'montessori.db.v7'));
+test('DB_KEY v8: returning demo visitors get the batch-2 sample data (medicines, staff documents, an urgent notice); migrate() alone would leave those lists empty', () => assert.equal(DB_KEY, 'montessori.db.v8'));
 
 test('a stored v1 document is migrated on load: new collections empty, leftOn null, retention not decided, nothing else changed', () => {
   const be = memoryBackend();
@@ -163,7 +163,7 @@ test('a stored v1 document is migrated on load: new collections empty, leftOn nu
   const s = new Storage({ backend: be, seedFn: seed, clock });
   assert.equal(s.load().status, 'ok');
   assert.equal(s.db.schemaVersion, SCHEMA_VERSION);
-  assert.equal(SCHEMA_VERSION, 6);
+  assert.equal(SCHEMA_VERSION, 7);
   for (const c of ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles']) assert.deepEqual(s.db[c], [], c);
   assert.ok(s.db.students.every(x => x.leftOn === null));
   assert.deepEqual(Object.values(s.db.school.retention), [null, null, null, null, null]);
@@ -188,7 +188,7 @@ test('a v1 backup imports (migrated); garbage v1 is still refused; migrate is id
   assert.throws(() => s.importJson(JSON.stringify({ ...v1Blob(), school: 'x' }), ctx), { code: 'VALIDATION' });
   const twice = migrate(migrate(v1Blob()));
   assert.equal(twice.schemaVersion, SCHEMA_VERSION);
-  assert.throws(() => migrate({ schemaVersion: 7 }), { code: 'STORAGE_CORRUPT' });
+  assert.throws(() => migrate({ schemaVersion: SCHEMA_VERSION + 1 }), { code: 'STORAGE_CORRUPT' });
   assert.throws(() => migrate({ schemaVersion: 0 }), { code: 'STORAGE_CORRUPT' });
 });
 

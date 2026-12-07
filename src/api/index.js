@@ -7,7 +7,7 @@
 // server executes. Results are structured clones, so screens can never mutate stored state by accident.
 
 import { Storage, DB_KEY, memoryBackend } from '../store/storage.js';
-import { todayISO, nowISO, isISODate, diffDays } from '../domain/dates.js';
+import { todayISO, nowISO, isISODate, diffDays, tsToMs } from '../domain/dates.js';
 import { byId, fullName, childrenOf, sortByName } from '../domain/people.js';
 import * as M from '../domain/messaging.js';
 import * as C from '../domain/calendar.js';
@@ -50,6 +50,8 @@ import { RUNNING_LATE_KINDS, threadVisible } from '../domain/commands.js';
 import { upiLink } from '../domain/upi.js';
 import { slotsFor } from '../domain/ptm.js';
 import { leaveBalances, staffAwayOn, approvalRule, countLeaveDays } from '../domain/hr.js';
+import * as MD from '../domain/medication.js';
+import * as SD from '../domain/staff-docs.js';
 import { totp, verifyTotp, randomSecret, otpauthUri, secondsLeft } from './totp.js';
 
 export { buildPersonas };
@@ -239,13 +241,22 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
         return M.noticesForGuardian(d, p.guardianId).map(n => {
           const about = n.receipt.studentIds;
           const audience = n.audience.scope === 'students' ? { ...n.audience, studentIds: n.audience.studentIds.filter(id => about.includes(id)) } : n.audience;
-          return withFiles(d, { ...n, audience, aboutStudentIds: [...about] });
+          return withFiles(d, { ...n, urgent: n.urgent === true, audience, aboutStudentIds: [...about] });
         }).sort(byNewest);
       }
-      if (p.role === 'admin' || p.role === 'accountant') return d.notices.map(n => withStats(d, n)).sort(byNewest);
-      if (p.role === 'teacher') return M.noticesForPrograms(d, p.programIds).map(n => withStats(d, n)).sort(byNewest);
+      if (p.role === 'admin' || p.role === 'accountant') return d.notices.map(n => withStats(d, { ...n, urgent: n.urgent === true })).sort(byNewest);
+      if (p.role === 'teacher') return M.noticesForPrograms(d, p.programIds).map(n => withStats(d, { ...n, urgent: n.urgent === true })).sort(byNewest);
       return [];
     }),
+    /** urgentUnread() → a parent's urgent notices not yet read and not withdrawn, newest first (the list() row shape). */
+    urgentUnread: op(() => {
+      const p = allow('parent'); const d = db();
+      return M.noticesForGuardian(d, p.guardianId).filter(n => n.urgent === true && !n.withdrawnAt && !n.receipt.readAt)
+        .map(n => withFiles(d, { ...n, urgent: true, aboutStudentIds: [...n.receipt.studentIds] })).sort(byNewest);
+    }),
+    /** markCalled(noticeId, guardianId) / unmarkCalled — the call list of an urgent notice (30 minutes after sending). */
+    markCalled: cmd('notices.markCalled'),
+    unmarkCalled: cmd('notices.unmarkCalled'),
     send: cmd('notices.send'),
     recipients: op(noticeId => {
       const p = allow('admin', 'teacher'); const d = db();
@@ -266,8 +277,12 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       const p = allow('admin', 'teacher'); const d = db();
       canManageNotice(p, d, noticeId);
       const r = M.unreadReport(d, noticeId, { withPhone: true, studentFilter: p.role === 'teacher' ? id => p.studentIds.includes(id) : null });
-      const named = rows => rows.map(x => ({ ...x, studentNames: x.studentIds.map(id => fullName(byId(d.students, id))) }));
-      return { counts: r.counts, notRead: named(r.notRead), notAcknowledged: named(r.notAcknowledged) };
+      const named = rows => rows.map(({ calledBy, ...x }) => ({ ...x, studentNames: x.studentIds.map(id => fullName(byId(d.students, id))),
+        calledAt: x.calledAt || null, calledByName: x.calledAt && calledBy ? fullName(byId(d.staff, calledBy)) : null }));
+      const n = byId(d.notices, noticeId);
+      const from = M.callListFrom(n);
+      return { counts: r.counts, notRead: named(r.notRead), notAcknowledged: named(r.notAcknowledged),
+        urgent: n.urgent === true, callListFrom: from, callListOpen: tsToMs(nowISO(clock())) >= tsToMs(from) };
     }),
     /** correct(noticeId, {title?, body?, reason, attachmentIds?}) — the earlier wording is kept in history; attachmentIds = the new full list. */
     correct: cmd('notices.correct'),
@@ -511,7 +526,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
 
   // the accountant reads the audit log except the account desk's rows (entity appUser) and staff-leave decisions and
   // corrections (they would show a rejected or cancelled leave; the accountant reads approved dates only), as RLS does
-  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment'];
+  // (batch 2, 0013) and staff documents and medication: staff data and a child's health, the principal's alone
+  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication'];
   const audit = { list: op(q => {
     allow('admin', 'accountant');
     const rows = listAudit(db(), q || {});
@@ -765,8 +781,112 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     }),
   };
 
+  // ---- medication (slice 'medication', schema v7). Reads follow RLS (0013): the principal every child; a teacher the
+  // children of their programmes; a parent their own children; the accountant and drivers nothing.
+  const medSee = (studentId) => { const p = allow('admin', 'teacher', 'parent'); mustSee(p, studentId); return p; };
+  const staffName = (d, id) => (id ? fullName(byId(d.staff, id)) : null);
+  const medKid = (d, p, studentId) => {
+    const s = byId(d.students, studentId), t = today();
+    const auths = (d.medAuthorisations || []).filter(a => a.studentId === studentId);
+    const authById = new Map(auths.map(a => [a.id, a]));
+    return {
+      studentId, studentName: fullName(s), canAuthorise: p.role === 'parent' && s.status === 'active', canRecord: p.role === 'admin' || p.role === 'teacher',
+      authorisations: auths.map(a => ({ ...a, guardianName: fullName(byId(d.guardians, a.guardianId)), routeLabel: MD.routeLabel(a.route), scheduleText: MD.scheduleText(a), state: MD.authState(a, t) }))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)),
+      doses: (d.medDoses || []).filter(x => x.studentId === studentId).map(x => ({ ...x, medicine: authById.get(x.authId)?.medicine ?? '', givenByName: staffName(d, x.givenBy),
+        witnessName: staffName(d, x.witnessId), reasonLabel: MD.reasonLabel(x.reason) }))
+        .sort((a, b) => (`${a.date} ${a.time} ${a.recordedAt}` < `${b.date} ${b.time} ${b.recordedAt}` ? 1 : -1)),
+    };
+  };
+  const medication = {
+    routes: op(() => { allow('admin', 'teacher', 'parent'); return MD.MED_ROUTES; }),
+    notGivenReasons: op(() => { allow('admin', 'teacher', 'parent'); return MD.MED_NOT_GIVEN; }),
+    limits: op(() => { allow('admin', 'teacher', 'parent'); return { maxDays: MD.MED_MAX_DAYS, maxTimes: MD.MED_MAX_TIMES }; }),
+    /** forChild(studentId) → {studentId, studentName, canAuthorise, canRecord, authorisations (newest first), doses (newest first)}. */
+    forChild: op(studentId => { const p = medSee(studentId); return medKid(db(), p, studentId); }),
+    /** myChildren() → a parent: forChild() of each of their children, active first. */
+    myChildren: op(() => {
+      const p = allow('parent'); const d = db();
+      return childrenOf(d, p.guardianId).filter(s => p.studentIds.includes(s.id))
+        .sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) || fullName(a).localeCompare(fullName(b)))
+        .map(s => medKid(d, p, s.id));
+    }),
+    /** today({programId?}) → {date, rows:[…slots, extra], due, recorded}: current medicines of the children this person teaches (principal: all). */
+    today: op(({ programId } = {}) => {
+      const p = allow('admin', 'teacher'); const d = db(); const t = today();
+      const kids = new Map(d.students.filter(s => s.status === 'active' && (p.role === 'admin' || p.studentIds.includes(s.id)) && (!programId || s.programId === programId)).map(s => [s.id, s]));
+      const dosesToday = (d.medDoses || []).filter(x => x.date === t);
+      const rows = (d.medAuthorisations || []).filter(a => kids.has(a.studentId) && MD.authState(a, t) === 'current').map(a => {
+        const s = kids.get(a.studentId), mine = dosesToday.filter(x => x.authId === a.id);
+        const asNeeded = a.schedule.kind === 'asNeeded';
+        return { studentId: s.id, studentName: fullName(s), programId: s.programId, programName: byId(d.programs, s.programId)?.name ?? '', authId: a.id,
+          medicine: a.medicine, dose: a.dose, routeLabel: MD.routeLabel(a.route), storage: a.storage, scheduleText: MD.scheduleText(a),
+          asNeeded, asNeededReason: asNeeded ? a.schedule.reason : null,
+          slots: asNeeded ? [] : a.schedule.times.map(slot => ({ slot, dose: mine.find(x => x.slot === slot) || null })),
+          extra: mine.filter(x => !x.slot) };
+      }).sort((a, b) => a.studentName.localeCompare(b.studentName) || a.medicine.localeCompare(b.medicine));
+      return { date: t, rows, due: rows.reduce((n, r) => n + r.slots.filter(x => !x.dose).length, 0),
+        recorded: rows.reduce((n, r) => n + r.slots.filter(x => x.dose).length + r.extra.length, 0) };
+    }),
+    /** staffChoices() → [{id, name}] active staff who can witness a dose (not the viewer). */
+    staffChoices: op(() => {
+      const p = allow('admin', 'teacher');
+      return sortByName(db().staff.filter(s => s.active !== false && s.id !== p.staffId)).map(s => ({ id: s.id, name: fullName(s) }));
+    }),
+    /** authorise({studentId, medicine, dose, route, times? | asNeeded+asNeededReason, fromDate, toDate, storage?, declared:true}) — a parent. */
+    authorise: cmd('medication.authorise'),
+    /** stop(authId) — a parent of the child. */
+    stop: cmd('medication.stop'),
+    /** recordDose({authId, outcome, slot?, time?, dose?, reason?, witnessId?, note?}) — the principal or the child's teacher. */
+    recordDose: cmd('medication.recordDose'),
+  };
+
+  // ---- staff documents (slice 'staffDocs', schema v7): the principal keeps the list; every staff member reads their own.
+  const DOC_STAFF = ['admin', 'teacher', 'accountant', 'driver'];
+  const docRow = (d, t) => x => { const s = byId(d.staff, x.staffId); return { ...x, staffName: fullName(s), staffRole: s?.role ?? null, typeLabel: SD.docTypeLabel(x.type), ...SD.docState(x, t) }; };
+  const docOrder = (a, b) => (a.expiresOn && b.expiresOn ? (a.expiresOn < b.expiresOn ? -1 : a.expiresOn > b.expiresOn ? 1 : 0) : a.expiresOn ? -1 : b.expiresOn ? 1 : 0)
+    || a.staffName.localeCompare(b.staffName) || a.typeLabel.localeCompare(b.typeLabel);
+  const docList = ({ filter = 'all', staffId } = {}) => {
+    const d = db(), t = today();
+    const all = (d.staffDocuments || []).filter(x => x.status === 'active' && (!staffId || x.staffId === staffId)).map(docRow(d, t)).sort(docOrder);
+    const missing = SD.driversMissingLicence(d, t).filter(s => !staffId || s.id === staffId)
+      .map(s => ({ staffId: s.id, staffName: fullName(s), staffRole: s.role, typeKey: 'drivingLicence', typeLabel: SD.docTypeLabel('drivingLicence') }))
+      .sort((a, b) => a.staffName.localeCompare(b.staffName));
+    const counts = { all: all.length, expired: all.filter(x => x.state === 'expired').length, expiring: all.filter(x => x.state === 'expiring').length, missing: missing.length };
+    const rows = filter === 'missing' ? [] : filter === 'expired' || filter === 'expiring' ? all.filter(x => x.state === filter) : all;
+    return { today: t, rows, missing, counts };
+  };
+  const saveDoc = cmd('staffDocs.save');
+  const staffDocs = {
+    types: op(() => { allow(...DOC_STAFF); return SD.STAFF_DOC_TYPES; }),
+    /** list({filter?:'all'|'expiring'|'expired'|'missing', staffId?}) → {today, rows, missing, counts} — principal. */
+    list: op((q = {}) => { allow('admin'); return docList(q || {}); }),
+    /** mine() → {today, rows} the signed-in staff member's own active documents (read-only). */
+    mine: op(() => {
+      const p = allow(...DOC_STAFF); const d = db(), t = today();
+      return { today: t, rows: (d.staffDocuments || []).filter(x => x.status === 'active' && x.staffId === p.staffId).map(docRow(d, t)).sort(docOrder) };
+    }),
+    /** attention() → {expired, expiring, missing, total} — principal (home: Needs attention). */
+    attention: op(() => {
+      allow('admin'); const { counts } = docList();
+      return { expired: counts.expired, expiring: counts.expiring, missing: counts.missing, total: counts.expired + counts.expiring + counts.missing };
+    }),
+    staffChoices: op(() => { allow('admin'); return sortByName(db().staff.filter(s => s.active !== false)).map(s => ({ id: s.id, name: fullName(s), role: s.role })); }),
+    /**
+     * save({id?, staffId, type, reference?, issuedOn?, expiresOn?, note?}) — principal. Only the last 4 characters of
+     * `reference` leave this function (the full number is never sent, stored, logged or audited); omitted on an edit keeps them.
+     */
+    save: op((a = {}) => {
+      const { reference, refLast4: _drop, ...rest } = a || {};
+      void _drop;
+      return saveDoc({ ...rest, ...(reference !== undefined && reference !== null ? { refLast4: SD.refLast4(reference) } : {}) });
+    }),
+    /** remove(id) — principal; the row stays, marked removed. */
+    remove: cmd('staffDocs.remove'),
+  };
+
   return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
-    school, evaluations, signatures, health, ptm, learning, hr, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1358,6 +1478,7 @@ export function createApi(opts = {}) {
     session, people, setup: surface.setup, notices, threads, calendar, transport, fees, attendance, diary, care: surface.care, audit, admin,
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
+    medication: surface.medication, staffDocs: surface.staffDocs,
     /** test hook */
     _storage: () => storage,
   };

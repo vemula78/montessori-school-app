@@ -11,7 +11,7 @@ import { todayISO, addDays, isWeekend, dateRange } from '../domain/dates.js';
 import { appendAudit } from '../domain/audit.js';
 import { createEvent, isWorkingDay } from '../domain/calendar.js';
 import { saveStructure, generateInvoices, recordPayment, cancelPayment, refund, cancelInvoice, mockOnlinePayment, invoiceBalance } from '../domain/fees.js';
-import { sendNotice, markNoticeRead, acknowledgeNotice, openThread, replyThread, markThreadRead, closeThread } from '../domain/messaging.js';
+import { sendNotice, markNoticeRead, acknowledgeNotice, openThread, replyThread, markThreadRead, closeThread, markNoticeCalled } from '../domain/messaging.js';
 import { markAttendance } from '../domain/attendance.js';
 import { addDiaryEntry } from '../domain/diary.js';
 import { requestLeave, markLeaveSeen, addPickupContact, recordPickup } from '../domain/care.js';
@@ -22,6 +22,8 @@ import { startEvaluation, saveEvaluation, submitEvaluation, publishEvaluation, r
 import { claimUpiPayment } from '../domain/upi.js';
 import { publishSlots, bookSlot } from '../domain/ptm.js';
 import { saveLeaveType, adjustBalance, applyLeave, decideLeave } from '../domain/hr.js';
+import { authorise as authoriseMedicine, stopAuthorisation, recordDose } from '../domain/medication.js';
+import { saveStaffDoc } from '../domain/staff-docs.js';
 import { starterPresentations } from '../domain/curriculum-starter.js';
 import { CONSENT_VERSION } from '../domain/commands.js';
 import { startTrip, recordPosition, markChild, endTrip } from '../domain/transport.js';
@@ -569,6 +571,59 @@ export function buildSeed(now = new Date()) {
       const refused = applyLeave(db, { typeId: lwp.id, fromDate: no, toDate: workDay(addDays(no, 4), 1), reason: 'Personal work' }, hctx({ role: 'driver', id: ID.d1 }, addDays(today, -3)), ID.d1);
       decideLeave(db, refused.id, { decision: 'reject', note: 'No stand-in driver that week; please pick other dates' }, hctx(ADMIN, addDays(today, -2)), ID.principal);
     }
+  }
+
+  // ---------------------------------------------------------------- medicines at school (schema v7): Primary A families
+  // authorised a syrup twice a day and an inhaler when needed; a stopped one; doses on earlier school days and this morning
+  {
+    const mctx = (actor, date, hh = 9, mm = 0) => ({ actor, now: isoAt(date, hh, mm), today: date });
+    const gOf = (first) => db.students.find((x) => x.id === stu[first]).guardianIds[0];
+    const start = addDays(today, -3);
+    const syrup = authoriseMedicine(db, { studentId: stu.Dev, medicine: 'Cough syrup (sample)', dose: '5 ml', route: 'mouth', times: ['09:30', '13:00'],
+      fromDate: start, toDate: addDays(today, 4), storage: 'Cupboard in the classroom, top shelf', declared: true }, mctx({ role: 'parent', id: gOf('Dev') }, start, 8, 0), gOf('Dev'));
+    authoriseMedicine(db, { studentId: stu.Tara, medicine: 'Reliever inhaler (sample)', dose: '2 puffs', route: 'inhaler', asNeeded: true, asNeededReason: 'Wheezing or a tight chest after running',
+      fromDate: addDays(today, -20), toDate: addDays(today, 60), storage: 'In the class teacher\'s bag', declared: true }, mctx({ role: 'parent', id: gOf('Tara') }, addDays(today, -20), 19, 0), gOf('Tara'));
+    const drops = authoriseMedicine(db, { studentId: stu.Arjun, medicine: 'Eye drops (sample)', dose: '1 drop in each eye', route: 'eye', times: ['11:00'],
+      fromDate: addDays(today, -10), toDate: addDays(today, 10), storage: '', declared: true }, mctx({ role: 'parent', id: gOf('Arjun') }, addDays(today, -10), 7, 45), gOf('Arjun'));
+    stopAuthorisation(db, drops.id, mctx({ role: 'parent', id: gOf('Arjun') }, addDays(today, -6), 18, 30), gOf('Arjun'));
+    const teacher = { role: 'teacher', id: ID.tPA };
+    for (const d of [addDays(today, -3), addDays(today, -2), addDays(today, -1)].filter((x) => isWorkingDay(db, x, P.pa))) {
+      recordDose(db, { authId: syrup.id, outcome: 'given', slot: '09:30', time: '09:35', witnessId: ID.tFloat }, mctx(teacher, d, 9, 36), ID.tPA);
+      recordDose(db, d === addDays(today, -2) ? { authId: syrup.id, outcome: 'notGiven', slot: '13:00', time: '13:05', reason: 'refused', note: 'Would not take it after lunch' }
+        : { authId: syrup.id, outcome: 'given', slot: '13:00', time: '13:05' }, mctx(teacher, d, 13, 6), ID.tPA);
+    }
+    if (isWorkingDay(db, today, P.pa) && now.getHours() >= 10) recordDose(db, { authId: syrup.id, outcome: 'given', slot: '09:30', time: '09:40', witnessId: ID.principal }, mctx(teacher, today, 9, 41), ID.tPA);
+  }
+
+  // ---------------------------------------------------------------- staff documents (schema v7): only the last 4 characters
+  // of a reference are kept. One expiring within 30 days, one expired, and the second driver has no driving licence on record.
+  {
+    const sd = (input, date) => saveStaffDoc(db, input, { actor: ADMIN, now: isoAt(date, 10, 0), today: date });
+    const on = addDays(today, -30);
+    sd({ staffId: ID.principal, type: 'firstAid', refLast4: '7731', issuedOn: addDays(today, -500), expiresOn: addDays(today, 230), note: '' }, on);
+    sd({ staffId: ID.tPA, type: 'firstAid', refLast4: '0412', issuedOn: addDays(today, -712), expiresOn: addDays(today, 18), note: 'Refresher course to be booked' }, on);
+    sd({ staffId: ID.tPA, type: 'policeVerification', refLast4: '5520', issuedOn: addDays(today, -400), expiresOn: null, note: '' }, on);
+    sd({ staffId: ID.tTD, type: 'medicalFitness', refLast4: '', issuedOn: addDays(today, -377), expiresOn: addDays(today, -12), note: 'Annual check-up due' }, on);
+    sd({ staffId: ID.tPB, type: 'training', refLast4: 'MT26', issuedOn: addDays(today, -90), expiresOn: null, note: 'Montessori refresher workshop (sample)' }, on);
+    sd({ staffId: ID.accountant, type: 'policeVerification', refLast4: '8803', issuedOn: addDays(today, -300), expiresOn: null, note: '' }, on);
+    sd({ staffId: ID.d1, type: 'drivingLicence', refLast4: '6190', issuedOn: addDays(today, -900), expiresOn: addDays(today, 820), note: '' }, on);
+    sd({ staffId: ID.d1, type: 'policeVerification', refLast4: '2047', issuedOn: addDays(today, -380), expiresOn: addDays(today, 350), note: '' }, on);
+  }
+
+  // ---------------------------------------------------------------- an urgent notice (batch 2), sent two hours before the
+  // seed's moment to Primary A: most families read it, the "parent with siblings" persona has not, one family was called
+  {
+    const sentMs = now.getTime() - 2 * 3600 * 1000;
+    const at = (ms) => ({ actor: ADMIN, now: new Date(ms).toISOString(), today: todayISO(new Date(ms)) });
+    const n = sendNotice(db, { title: 'Water supply off today: please send a full water bottle', body: 'The water supply to the school is off until the evening. Please send a full water bottle with your child. Sample text for the demo.',
+      audience: { scope: 'program', programIds: [P.pa] }, requiresAck: false, important: true, urgent: true }, at(sentMs));
+    const recs = db.noticeReceipts.filter((r) => r.noticeId === n.id);
+    let called = false;
+    recs.forEach((r, i) => {
+      if (r.guardianId === grd.Neel) return;
+      if (i % 3 === 2 && !called) { markNoticeCalled(db, n.id, r.guardianId, true, at(sentMs + 45 * 60000)); called = true; return; }
+      if (i % 3 !== 2) markNoticeRead(db, n.id, r.guardianId, at(sentMs + (5 + i) * 60000));
+    });
   }
 
   // ---------------------------------------------------------------- one ended simulated trip (previous school day)

@@ -75,6 +75,8 @@ const ENUMS = {
   paymentClaims: ['pending', 'confirmed', 'rejected'],
   ptmSlots: ['open', 'cancelled'],
   staffLeaveRequests: ['pending', 'approved', 'rejected', 'cancelled'],
+  medAuthorisations: ['active', 'stopped'],
+  staffDocuments: ['active', 'removed'],
 };
 const LEVELS = ['toddlers', 'mont1', 'mont2', 'mont3'];
 const AREAS = ['practicalLife', 'sensorial', 'language', 'math', 'culture'];
@@ -455,6 +457,22 @@ function checks(db, add, v) {
     ref('staffLeave', r.id, 'typeId', 'leaveTypes', r.typeId);
     ref('staffLeave', r.id, 'academicYearId', 'academicYears', r.academicYearId);
     if (!(Number.isInteger(r.days * 2) && r.days > 0)) add('BAD_DAYS', 'staffLeave', r.id, 'days is not a positive number of half days');
+  }
+  for (const a of db.medAuthorisations) {
+    ref('medAuthorisation', a.id, 'studentId', 'students', a.studentId);
+    ref('medAuthorisation', a.id, 'guardianId', 'guardians', a.guardianId);
+    if (!(a.schedule && (a.schedule.kind === 'asNeeded' || (a.schedule.kind === 'times' && Array.isArray(a.schedule.times) && a.schedule.times.length)))) add('BAD_SCHEDULE', 'medAuthorisation', a.id, 'schedule is neither times nor when needed');
+  }
+  for (const d of db.medDoses) {
+    ref('medDose', d.id, 'authId', 'medAuthorisations', d.authId);
+    ref('medDose', d.id, 'givenBy', 'staff', d.givenBy);
+    if (d.witnessId) ref('medDose', d.id, 'witnessId', 'staff', d.witnessId);
+    const a = index.medAuthorisations.get(d.authId);
+    if (a && a.studentId !== d.studentId) add('BAD_REF', 'medDose', d.id, 'studentId differs from its authorisation');
+  }
+  for (const d of db.staffDocuments) {
+    ref('staffDocument', d.id, 'staffId', 'staff', d.staffId);
+    if (typeof d.refLast4 !== 'string' || d.refLast4.length > 4) add('BAD_REFERENCE', 'staffDocument', d.id, 'more than the last 4 characters of a reference');
   }
   for (const a of db.leaveAdjustments) {
     ref('leaveAdjustment', a.id, 'staffId', 'staff', a.staffId);

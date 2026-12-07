@@ -63,7 +63,7 @@ test('rubrics: the school\'s four forms, word for word (40 / 52 / 58 / 58 items)
 });
 
 test('schema v5: migrate v4 → v5 adds the v5 collections (evaluations, signatures, notice files, …) empty and the school settings null; nothing else changes', () => {
-  assert.equal(SCHEMA_VERSION, 6);
+  assert.equal(SCHEMA_VERSION, 7);
   for (const c of V5_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v4 = seed();
   for (const c of V5_COLLECTIONS) delete v4[c];

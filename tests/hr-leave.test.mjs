@@ -28,12 +28,12 @@ const apply = (db, who, code, fromDate, toDate, extra = {}, today) => run(db, wh
 const bal = (db, staffId, code) => leaveBalances(db, staffId, AY).find(b => b.code === code);
 
 test('schema v6: migrate v5 → v6 adds the three staff-leave collections empty and changes nothing else; the seed is valid', () => {
-  assert.equal(SCHEMA_VERSION, 6);
+  assert.equal(SCHEMA_VERSION, 7);
   for (const c of V6_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v5 = buildSeed(NOW);
   for (const c of V6_COLLECTIONS) delete v5[c];
   v5.schemaVersion = 5;
-  const before = JSON.stringify({ ...v5, schemaVersion: 6 });
+  const before = JSON.stringify({ ...v5, schemaVersion: SCHEMA_VERSION });
   const rest = migrate(structuredClone(v5));
   for (const c of V6_COLLECTIONS) { assert.deepEqual(rest[c], [], c); delete rest[c]; }
   assert.equal(JSON.stringify(rest), before);

@@ -2,10 +2,11 @@
 // Conventions: ids are prefixed strings; money is integer paise; dates are 'YYYY-MM-DD';
 // timestamps are ISO-8601 UTC strings ('2026-10-02T07:42:00.000Z').
 
-export const SCHEMA_VERSION = 6; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
+export const SCHEMA_VERSION = 7; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
 // v3 (administration): dataRequests (the data-rights desk), school.announcement
 // v4 (care): leaveRequests, pickupContacts, pickups
 // v6 (staff leave): leaveTypes, staffLeaveRequests, leaveAdjustments
+// v7 (batch 2): medAuthorisations, medDoses (medication), staffDocuments; notices.urgent and receipt.calledAt/calledBy (no new list)
 // v5 (wave 2): evaluations (annual Progress Report), signatures, noticeFiles; students.level/levelAy, healthAlerts; school
 //     settings (reportFooter, directorName, privacyContact, officeHours, upi)
 
@@ -145,6 +146,18 @@ export const SCHEMA_VERSION = 6; // v2 (Phase 3): learning collections, consents
  *   principal sanctioned their own request.
  * @typedef {{id:string, staffId:string, typeId:string, academicYearId:string, days:number, reason:string, createdBy:string, createdAt:string}} LeaveAdjustment
  *   An opening balance or correction (v6): days added to (or, below zero, taken from) one person's allowance for a year.
+ * @typedef {{id:string, studentId:string, guardianId:string, medicine:string, dose:string, route:string,
+ *   schedule:{kind:'times', times:string[]}|{kind:'asNeeded', reason:string}, fromDate:string, toDate:string, storage:string,
+ *   declaredAt:string, status:'active'|'stopped', createdAt:string, stoppedAt:string|null, stoppedBy:string|null}} MedAuthorisation
+ *   A medicine a parent authorised the school to give (v7). Its state on a day is derived (src/domain/medication.js authState).
+ * @typedef {{id:string, authId:string, studentId:string, date:string, time:string, slot:string|null, outcome:'given'|'notGiven',
+ *   dose:string|null, reason:null|'refused'|'absent'|'outOfStock'|'other', givenBy:string, witnessId:string|null, note:string,
+ *   recordedAt:string}} MedDose
+ *   One dose recorded by staff (v7); slot = the authorised time it answers (null for a when-needed dose).
+ * @typedef {{id:string, staffId:string, type:string, refLast4:string, issuedOn:string|null, expiresOn:string|null, note:string,
+ *   status:'active'|'removed', createdBy:string, createdAt:string, updatedBy:string|null, updatedAt:string|null,
+ *   removedBy:string|null, removedAt:string|null}} StaffDocument
+ *   A staff member's certificate or check (v7). refLast4: the last 4 characters of the reference, never the whole number.
  * @typedef {{id:string, ts:string, actorRole:string, actorId:string, entity:string, entityId:string, action:string, summary:string}} AuditRow
  * @typedef {{invoice:Object<string,number>, receipt:Object<string,number>, refund:Object<string,number>}} Counters
  * @typedef {{schemaVersion:number, rev:number, school:School, academicYears:AcademicYear[], programs:Program[],
@@ -155,7 +168,8 @@ export const SCHEMA_VERSION = 6; // v2 (Phase 3): learning collections, consents
  *   presentations:Presentation[], observations:Observation[], photos:Photo[], progressEvents:ProgressEvent[], reports:Report[],
  *   consents:Consent[], dataRequests:DataRequest[], leaveRequests:LeaveRequest[], pickupContacts:PickupContact[], pickups:Pickup[],
  *   evaluations:Evaluation[], signatures:Signature[], noticeFiles:NoticeFile[], paymentClaims:PaymentClaim[], ptmSlots:PtmSlot[],
- *   leaveTypes:LeaveType[], staffLeaveRequests:StaffLeaveRequest[], leaveAdjustments:LeaveAdjustment[]}} Db
+ *   leaveTypes:LeaveType[], staffLeaveRequests:StaffLeaveRequest[], leaveAdjustments:LeaveAdjustment[],
+ *   medAuthorisations:MedAuthorisation[], medDoses:MedDose[], staffDocuments:StaffDocument[]}} Db
  * @typedef {{role:'admin'|'teacher'|'accountant'|'driver'|'parent'|'system', id:string}} Actor
  * @typedef {{actor:Actor, now:string, today:string}} Ctx  now = ISO timestamp, today = local 'YYYY-MM-DD'
  */
@@ -167,12 +181,14 @@ export const COLLECTIONS = [
   'invoices', 'payments', 'refunds', 'credits', 'attendance', 'diaryEntries', 'auditLog',
   'presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'dataRequests',
   'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles', 'paymentClaims', 'ptmSlots',
-  'leaveTypes', 'staffLeaveRequests', 'leaveAdjustments',
+  'leaveTypes', 'staffLeaveRequests', 'leaveAdjustments', 'medAuthorisations', 'medDoses', 'staffDocuments',
 ];
 /** Collections added by schema v5 (migrate() gives an older document empty lists). */
 export const V5_COLLECTIONS = ['evaluations', 'signatures', 'noticeFiles', 'paymentClaims', 'ptmSlots'];
 /** Collections added by schema v6 (staff leave). */
 export const V6_COLLECTIONS = ['leaveTypes', 'staffLeaveRequests', 'leaveAdjustments'];
+/** Collections added by schema v7 (medication, staff documents). */
+export const V7_COLLECTIONS = ['medAuthorisations', 'medDoses', 'staffDocuments'];
 /** School settings added by schema v5 (null until the principal sets them). */
 export const V5_SCHOOL_KEYS = ['reportFooter', 'directorName', 'privacyContact', 'officeHours', 'upi'];
 

@@ -3,6 +3,7 @@
 import { fail, newId } from './ids.js';
 import { byId, mustGet, activeStudents, fullName, guardiansOf } from './people.js';
 import { appendAudit } from './audit.js';
+import { tsToMs } from './dates.js';
 
 const STAFF_ROLES = ['admin', 'teacher', 'accountant', 'driver'];
 
@@ -50,14 +51,15 @@ export function audiencePrograms(db, audience) {
 
 export const NOTICE_REASON_MAX = 200;
 
-export function sendNotice(db, { title, body, audience, requiresAck = false, important = false }, ctx) {
+export function sendNotice(db, { title, body, audience, requiresAck = false, important = false, urgent = false }, ctx) {
   if (!title || !String(title).trim()) fail('VALIDATION', 'Title is required');
   if (!body || !String(body).trim()) fail('VALIDATION', 'Message body is required');
   const recipients = resolveAudience(db, audience);
   if (recipients.size === 0) fail('VALIDATION', 'This audience has no guardians');
   const notice = {
     id: newId('ntc'), title: String(title).trim(), body: String(body), audience: structuredClone(audience),
-    requiresAck: !!requiresAck, important: !!important, createdBy: ctx.actor.id, createdAt: ctx.now,
+    requiresAck: !!requiresAck, important: !!important || urgent === true, createdBy: ctx.actor.id, createdAt: ctx.now,
+    ...(urgent === true ? { urgent: true } : {}),
   };
   db.notices.push(notice);
   for (const [guardianId, studentIds] of recipients) {
@@ -88,6 +90,34 @@ export function acknowledgeNotice(db, noticeId, guardianId, ctx) {
     r.ackAt = ctx.now;
     appendAudit(db, ctx, { entity: 'notice', entityId: noticeId, action: 'acknowledge', summary: `guardian ${guardianId}` });
   }
+  return r;
+}
+
+// ---------------- urgent notices: the call list (batch 2) ----------------
+// An urgent notice (always important, always pushed) gets a call list: 30 minutes after sending, the sender sees the
+// families who have not read it and marks each one called (receipt.calledAt / calledBy).
+export const CALL_LIST_AFTER_MIN = 30;
+/** When the call list of notice n opens (ISO), or its createdAt for an ordinary notice. */
+export function callListFrom(n) {
+  if (!n.urgent) return n.createdAt;
+  return new Date(tsToMs(n.createdAt) + CALL_LIST_AFTER_MIN * 60000).toISOString();
+}
+
+/** markCalled(noticeId, guardianId, on): on = true stamps calledAt/calledBy; false clears them. */
+export function markNoticeCalled(db, noticeId, guardianId, on, ctx) {
+  const n = mustGet(db, 'notices', noticeId, 'Notice');
+  if (!n.urgent) fail('VALIDATION', 'Only an urgent notice has a call list');
+  if (n.withdrawnAt) fail('VALIDATION', 'This notice was withdrawn');
+  const r = db.noticeReceipts.find(x => x.noticeId === noticeId && x.guardianId === guardianId);
+  if (!r) fail('NOT_FOUND', 'This notice was not sent to that family');
+  if (on) {
+    if (r.readAt) fail('VALIDATION', 'This family has already read the notice');
+    if (tsToMs(ctx.now) < tsToMs(callListFrom(n))) fail('VALIDATION', `The call list opens ${CALL_LIST_AFTER_MIN} minutes after sending`);
+    Object.assign(r, { calledAt: ctx.now, calledBy: ctx.actor.id });
+  } else {
+    Object.assign(r, { calledAt: null, calledBy: null });
+  }
+  appendAudit(db, ctx, { entity: 'notice', entityId: noticeId, action: on ? 'markCalled' : 'unmarkCalled', summary: `guardian ${guardianId}` });
   return r;
 }
 
@@ -164,7 +194,8 @@ export function unreadReport(db, noticeId, { withPhone = false, studentFilter = 
   const rows = db.noticeReceipts.filter(r => r.noticeId === noticeId).map(r => {
     const g = byId(db.guardians, r.guardianId);
     return { guardianId: r.guardianId, guardianName: fullName(g), phone: withPhone && g ? g.phone || null : null,
-      studentIds: studentFilter ? r.studentIds.filter(studentFilter) : [...r.studentIds], readAt: r.readAt, ackAt: r.ackAt };
+      studentIds: studentFilter ? r.studentIds.filter(studentFilter) : [...r.studentIds], readAt: r.readAt, ackAt: r.ackAt,
+      calledAt: r.calledAt || null, calledBy: r.calledBy || null };
   }).filter(r => r.studentIds.length);
   const strip = ({ readAt, ackAt, ...x }) => x;
   return {

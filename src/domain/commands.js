@@ -6,7 +6,7 @@
 // Entry shape:
 //   slice      which revision-guarded slice the command writes ('ledger'|'messaging'|'calendar'|'transport'|
 //              'classroom'|'people'|'account'|'settlement'|'export'|'erasure'|'learning'|'retention'|'rights'|'care'|'setup'|'hr'|
-//              'evaluations'|'signatures'|'health'); the server
+//              'evaluations'|'signatures'|'health'|'medication'|'staffDocs'); the server
 //              loads that slice's collections.
 //   authorize(p, db, args)   throws DomainError NOT_ALLOWED / NOT_FOUND; p = persona (see personaFor)
 //   run(db, args, ctx, p)    mutates db and returns the api result (same shape in both modes)
@@ -55,6 +55,8 @@ import * as NF from './notice-files.js';
 import * as UP from './upi.js';
 import * as PT from './ptm.js';
 import * as HR from './hr.js';
+import * as MD from './medication.js';
+import * as SD from './staff-docs.js';
 
 export const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver', parent: 'Parent' };
 export const STAFF_SEES_ALL = ['admin', 'accountant'];
@@ -294,6 +296,18 @@ export const COMMANDS = {
       const body = reason ? `${text.body} Reason: ${reason}` : text.body;
       return M.sendNotice(db, { title: `${r.name}: ${text.title}`, body, audience: { scope: 'route', routeIds: [r.id] }, requiresAck: false, important: true }, ctx);
     },
+  },
+  /** markCalled(noticeId, guardianId) / unmarkCalled — an urgent notice's call list: the principal, or a teacher who manages
+   * the notice for a family with a child in their programme. */
+  'notices.markCalled': {
+    slice: 'messaging',
+    authorize: (p, db, [id, guardianId]) => { allow(p, 'admin', 'teacher'); canManageNotice(p, db, id); callerSeesFamily(p, db, id, guardianId); },
+    run: (db, [id, guardianId], ctx) => M.markNoticeCalled(db, id, guardianId, true, ctx),
+  },
+  'notices.unmarkCalled': {
+    slice: 'messaging',
+    authorize: (p, db, [id, guardianId]) => { allow(p, 'admin', 'teacher'); canManageNotice(p, db, id); callerSeesFamily(p, db, id, guardianId); },
+    run: (db, [id, guardianId], ctx) => M.markNoticeCalled(db, id, guardianId, false, ctx),
   },
   'notices.markRead': { slice: 'messaging', authorize: p => allow(p, 'parent'), run: (db, [noticeId], ctx, p) => M.markNoticeRead(db, noticeId, p.guardianId, ctx) },
   'notices.acknowledge': { slice: 'messaging', authorize: p => allow(p, 'parent'), run: (db, [noticeId], ctx, p) => M.acknowledgeNotice(db, noticeId, p.guardianId, ctx) },
@@ -588,6 +602,28 @@ export const COMMANDS = {
     },
     run: (db, [id, a], ctx, p) => HR.cancelLeave(db, id, a || {}, ctx, p),
   },
+
+  // ---- medication (slice 'medication'; src/domain/medication.js): a parent authorises and stops; the principal or the
+  // child's teacher records doses. The accountant and drivers never (as RLS, 0013).
+  'medication.authorise': {
+    slice: 'medication',
+    authorize: (p, db, [a]) => { allow(p, 'parent'); mustSee(p, db, a && a.studentId); },
+    run: (db, [a], ctx, p) => MD.authorise(db, a || {}, ctx, p.guardianId),
+  },
+  'medication.stop': {
+    slice: 'medication',
+    authorize: (p, db, [id]) => { allow(p, 'parent'); mustSee(p, db, careRow(db, 'medAuthorisations', id, 'Medicine').studentId); },
+    run: (db, [id], ctx, p) => MD.stopAuthorisation(db, id, ctx, p.guardianId),
+  },
+  'medication.recordDose': {
+    slice: 'medication',
+    authorize: (p, db, [a]) => { allow(p, 'admin', 'teacher'); mustSee(p, db, careRow(db, 'medAuthorisations', a && a.authId, 'Medicine').studentId); },
+    run: (db, [a], ctx, p) => MD.recordDose(db, a || {}, ctx, p.staffId),
+  },
+
+  // ---- staff documents (slice 'staffDocs'; src/domain/staff-docs.js): the principal only; a reference arrives cut to its last 4
+  'staffDocs.save': { slice: 'staffDocs', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SD.saveStaffDoc(db, a || {}, ctx) },
+  'staffDocs.remove': { slice: 'staffDocs', authorize: p => allow(p, 'admin'), run: (db, [id], ctx) => SD.removeStaffDoc(db, id, ctx) },
 
   // ---- health (slice 'health'; src/domain/health.js): allergies and medical alerts, set by the principal or a parent
   /** set({studentId, allergies?, medical?, notes?}) → {studentId, name, allergies, medical, notes, updatedAt, updatedByRole}. */
@@ -1431,6 +1467,13 @@ function mayReadNoticeFile(p, db, id) {
   return f;
 }
 
+/** A teacher marks a call only for a family with a child in their programmes (the principal: any family of the notice). */
+function callerSeesFamily(p, db, noticeId, guardianId) {
+  if (p.role === 'admin') return;
+  const r = db.noticeReceipts.find(x => x.noticeId === noticeId && x.guardianId === guardianId);
+  if (!r) fail('NOT_FOUND', 'This notice was not sent to that family');
+  if (!(r.studentIds || []).some(id => p.studentIds.includes(id))) deny('Not a family of your class');
+}
 function careRow(db, collection, id, label) {
   const r = byId(db[collection] || [], id);
   if (!r) fail('NOT_FOUND', `${label} not found`);
@@ -1444,6 +1487,7 @@ const BASE = ['academicYears', 'programs', 'students', 'guardians', 'staff', 'ro
 const LEARNING = ['presentations', 'observations', 'photos', 'progressEvents', 'reports'];
 const CARE = ['leaveRequests', 'pickupContacts', 'pickups', 'ptmSlots'];
 const STAFF_LEAVE = ['leaveTypes', 'staffLeaveRequests', 'leaveAdjustments'];
+const MEDICATION = ['medAuthorisations', 'medDoses'];
 export const SLICES = {
   ledger: { reads: [...BASE, 'calendarEvents', 'feeStructures', 'invoices', 'payments', 'refunds', 'credits', 'importBatches', 'importRows', 'erasureRequests', 'paymentClaims'],
     writes: ['school', 'counters', 'academicYears', 'students', 'guardians', 'staff', 'feeHeads', 'feeStructures', 'invoices', 'payments', 'refunds', 'credits', 'importBatches', 'erasureRequests', 'paymentClaims'] },
@@ -1459,7 +1503,7 @@ export const SLICES = {
   settlement: { reads: [...BASE, 'invoices', 'payments', 'refunds', 'settlementLines'], writes: ['settlementLines'] },
   export: { reads: [...BASE, 'invoices', 'payments', 'refunds', 'credits', 'notices', 'noticeReceipts', 'threads', 'messages', 'attendance', 'diaryEntries', 'consents',
     'trips', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents',
-    'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims'], writes: [] },
+    'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims', ...MEDICATION], writes: [] },
   // erasure scrubs the absence reasons the guardian wrote (leaveRequests)
   erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests'],
     writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests'] },
@@ -1468,7 +1512,7 @@ export const SLICES = {
   // learning records are loaded per child (hints) except for system sweeps; consents are read for the photo rule
   learning: { reads: [...BASE, 'consents', ...LEARNING], writes: LEARNING },
   // the only slice whose command removes rows (retention.purge, system only); persist's allow-list matches PURGEABLE
-  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations'], writes: RT.PURGEABLE },
+  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION], writes: RT.PURGEABLE },
   // schema v4: absences reported in advance, pick-up people and the pick-up log (small tables: loaded whole)
   // ptmSlots (wave 2): meeting slots and their bookings; calendarEvents: the meeting each slot belongs to
   care: { reads: [...BASE, ...CARE, 'calendarEvents'], writes: CARE },
@@ -1481,6 +1525,9 @@ export const SLICES = {
   health: { reads: [...BASE], writes: ['students'] },
   // schema v6: staff leave (small tables: loaded whole); calendarEvents: leave is counted in working days
   hr: { reads: [...BASE, 'calendarEvents', ...STAFF_LEAVE], writes: STAFF_LEAVE },
+  // schema v7: medicines a family authorises and the doses staff record; staff documents (small tables: loaded whole)
+  medication: { reads: [...BASE, ...MEDICATION], writes: MEDICATION },
+  staffDocs: { reads: [...BASE, 'staffDocuments'], writes: ['staffDocuments'] },
 };
 /** Server-only collections (not part of the Db document; consents joined it in schema v2). */
 export const SERVER_COLLECTIONS = ['invites', 'appUsers', 'erasureRequests', 'importBatches', 'importRows', 'settlementLines', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents'];

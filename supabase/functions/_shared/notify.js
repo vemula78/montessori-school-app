@@ -114,9 +114,10 @@ export function pushMessages(name, before, after, result) {
     out.push({ guardianIds: guardiansOf(after, [e.studentId]), studentIds: [e.studentId], purposes: ['push'],
       payload: { title: 'Please send to school', body: `${items}${s ? ` for ${s.firstName}` : ''}`, url: '#/diary', tag: `needs-${e.id}` } });
   }
+  // an urgent notice (batch 2) is always important, so it is always pushed, with "Urgent" in the title
   if ((name === 'notices.send' || name === 'transport.runningLate') && result && result.important) {
     const rs = after.noticeReceipts.filter(r => r.noticeId === result.id);
-    out.push({ guardianIds: [...new Set(rs.map(r => r.guardianId))], studentIds: [...new Set(rs.flatMap(r => r.studentIds || []))], purposes: ['push'], payload: { title: 'Important notice', body: result.title, url: `#/notices/${result.id}`, tag: `notice-${result.id}` } });
+    out.push({ guardianIds: [...new Set(rs.map(r => r.guardianId))], studentIds: [...new Set(rs.flatMap(r => r.studentIds || []))], purposes: ['push'], payload: { title: result.urgent ? 'Urgent notice' : 'Important notice', body: result.title, url: `#/notices/${result.id}`, tag: `notice-${result.id}` } });
   }
   return out.filter(m => m.guardianIds.length);
 }
