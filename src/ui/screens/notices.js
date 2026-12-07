@@ -1,7 +1,8 @@
 // Notice board: staff compose (with up to 3 files), correct or withdraw, and see who has not read; parents read + acknowledge.
+// An urgent notice (closures, safety) also gets a call list: the families who have not read it 30 minutes after sending.
 // Attachments are shown ONLY through blob object URLs from api.notices.fileBlob (images inline, a PDF in a new tab), revoked
 // when the screen is left.
-import { esc, icon, badge, empty, pageHead, fdatetime, fullName, indexBy, formModal, attempt, toast, notifyQuota, errMessage, DASH } from '../components.js';
+import { esc, icon, badge, empty, pageHead, fdatetime, ftime, fullName, indexBy, formModal, attempt, toast, notifyQuota, errMessage, DASH } from '../components.js';
 
 const STAFF = ['admin', 'teacher'];
 // as the server allows (NOTICE_FILE_MAX_BYTES, NOTICE_FILE_MIMES, at most 3 per notice); it checks the bytes again
@@ -57,6 +58,8 @@ function childNames(db, ids) {
   return (ids || []).map((id) => s.get(id)?.firstName || id).join(', ');
 }
 
+/** Urgent (which is always important too) or Important; nothing on a withdrawn notice. */
+const flagBadge = (n) => (n.withdrawnAt ? '' : n.urgent ? badge('Urgent', 'urgent') : n.important ? badge('Important', 'bad') : '');
 const stateBadge = (n) => (n.withdrawnAt ? badge('Withdrawn', 'mute') : n.correctedAt ? badge('Corrected', 'info') : '');
 
 async function composeModal(ctx) {
@@ -77,7 +80,9 @@ async function composeModal(ctx) {
     </fieldset>
     ${fileField('Attach files (optional)')}
     <label class="check"><input type="checkbox" name="requiresAck"> Requires acknowledgement</label>
-    <label class="check"><input type="checkbox" name="important"> Mark as important</label>`;
+    <label class="check"><input type="checkbox" name="important"> Mark as important</label>
+    <label class="check"><input type="checkbox" name="urgent"> Urgent</label>
+    <span class="help" style="display:block;margin-left:30px">Sent as a phone alert at once and shown at the top of every family’s home until read. Use for closures and safety messages only.</span>`;
   let createdId = null;
   const ok = await formModal({
     title: 'New notice', fieldsHtml: fields, submitLabel: 'Send notice',
@@ -105,7 +110,7 @@ async function composeModal(ctx) {
       if (problem) throw new Error(problem);
       const attachmentIds = await uploadAll(api, files);
       try {
-        const n = await api.notices.send({ title: v.title.trim(), body: v.body.trim(), audience, requiresAck: v.requiresAck === 'on', important: v.important === 'on', ...(attachmentIds.length ? { attachmentIds } : {}) });
+        const n = await api.notices.send({ title: v.title.trim(), body: v.body.trim(), audience, requiresAck: v.requiresAck === 'on', important: v.important === 'on', ...(v.urgent === 'on' ? { urgent: true } : {}), ...(attachmentIds.length ? { attachmentIds } : {}) });
         createdId = n?.id || null;
       } catch (e) { await discardAll(api, attachmentIds); throw e; }
     },
@@ -182,7 +187,7 @@ async function list(ctx) {
     else if (r) status = n.requiresAck ? (r.ackAt ? badge('Acknowledged', 'ok') : badge('Needs acknowledgement', 'warn')) : (r.readAt ? badge('Read', 'mute') : badge('New', 'clay'));
     const files = (n.attachments || []).length && !(n.withdrawnAt && !staff) ? ` &middot; ${esc(n.attachments.length)} file${n.attachments.length === 1 ? '' : 's'}` : '';
     return `<li class="link"><a href="#/notices/${esc(n.id)}">
-      <div class="row between"><div class="item-title">${n.important && !n.withdrawnAt ? badge('Important', 'bad') + ' ' : ''}${esc(n.title)}</div><div class="row">${stateBadge(n)}${status}</div></div>
+      <div class="row between"><div class="item-title">${flagBadge(n) ? flagBadge(n) + ' ' : ''}${esc(n.title)}</div><div class="row">${stateBadge(n)}${status}</div></div>
       <small>${esc(audienceText(db, n.audience, !staff))} &middot; ${fdatetime(n.createdAt)}${files}</small></a></li>`;
   });
   ctx.el.innerHTML = `${pageHead('Notices', staff ? 'Broadcast to the school, a programme or chosen children' : '', staff ? `<button class="btn primary" id="n-new">${icon('plus', 'sm')} New notice</button>` : '')}
@@ -231,11 +236,15 @@ function wireAttachments(ctx) {
 }
 
 const telOf = (phone) => String(phone || '').replace(/[^\d+]/g, '');
-function followUpList(title, rows, db) {
+// `noticeId` set = the call list of an urgent notice: each family can be marked as called (and the mark undone).
+function followUpList(title, rows, db, noticeId = '') {
   if (!rows.length) return '';
+  const called = (r) => (!noticeId ? '' : r.calledAt
+    ? `<small>Called by ${esc(r.calledByName || 'staff')} at ${esc(ftime(r.calledAt))}</small><button class="btn sm" data-uncalled="${esc(r.guardianId)}">Undo</button>`
+    : `<button class="btn sm" data-called="${esc(r.guardianId)}">Mark called</button>`);
   return `<h2 style="margin-top:18px">${esc(title)} (${esc(rows.length)})</h2><ul class="list card-list">${rows.map((r) => `<li><div class="row between"><div><div class="item-title">${esc(r.guardianName)}</div>
     <small>About ${esc((r.studentNames || []).join(', ') || childNames(db, r.studentIds))}${r.phone ? ` &middot; ${esc(r.phone)}` : ''}</small></div>
-    ${r.phone ? `<a class="btn sm" href="tel:${esc(telOf(r.phone))}" aria-label="Call ${esc(r.guardianName)}">Call</a>` : '<small class="muted">No phone</small>'}</div></li>`).join('')}</ul>`;
+    <div class="row" style="flex-wrap:wrap;gap:6px">${r.phone ? `<a class="btn sm" href="tel:${esc(telOf(r.phone))}" aria-label="Call ${esc(r.guardianName)}">Call</a>` : '<small class="muted">No phone</small>'}${called(r)}</div></div></li>`).join('')}</ul>`;
 }
 
 async function detail(ctx) {
@@ -261,7 +270,12 @@ async function detail(ctx) {
       try {
         const u = await api.notices.unread(id);
         const notReadIds = new Set(u.notRead.map((r) => r.guardianId));
-        follow = `${followUpList('Not read yet', u.notRead, db)}${n.requiresAck ? followUpList('Read, not acknowledged yet', u.notAcknowledged.filter((r) => !notReadIds.has(r.guardianId)), db) : ''}`;
+        // urgent: the not-read list is the call list, held back until 30 minutes after sending
+        const notRead = !u.urgent ? followUpList('Not read yet', u.notRead, db)
+          : !u.callListOpen ? `<h2 style="margin-top:18px">Call list</h2><p class="muted">The call list opens at ${esc(ftime(u.callListFrom))}, 30 minutes after sending.</p>`
+            : u.notRead.length ? `${followUpList('Call list: not read yet', u.notRead, db, id)}<p class="muted" style="font-size:.88rem">Phone each family, then mark them called so nobody is rung twice.</p>`
+              : '<h2 style="margin-top:18px">Call list</h2><p class="muted">Every family has read this notice. Nobody needs a call.</p>';
+        follow = `${notRead}${n.requiresAck ? followUpList('Read, not acknowledged yet', u.notAcknowledged.filter((r) => !notReadIds.has(r.guardianId)), db) : ''}`;
       } catch (e) { notifyQuota(e); follow = '<div class="banner warn">The list of families who have not read it could not be loaded.</div>'; }
     }
     body = `<div class="grid cols-3" style="margin:12px 0">
@@ -289,7 +303,7 @@ async function detail(ctx) {
   const manage = canManage && !n.withdrawnAt ? '<div class="row"><button class="btn sm" id="n-correct">Correct</button><button class="btn sm danger" id="n-withdraw">Withdraw</button></div>' : '';
   ctx.el.innerHTML = `<p><a href="#/notices">&larr; All notices</a></p>
     ${changed}
-    <div class="card stack"><div class="row between"><h1 style="margin:0">${esc(n.title)}</h1><div class="row">${n.important && !n.withdrawnAt ? badge('Important', 'bad') : ''}${stateBadge(n)}</div></div>
+    <div class="card stack"><div class="row between"><h1 style="margin:0">${esc(n.title)}</h1><div class="row">${flagBadge(n)}${stateBadge(n)}</div></div>
     <small>${esc(audienceText(ctx.db, n.audience, !staff))} &middot; sent ${fdatetime(n.createdAt)}${n.requiresAck ? ' &middot; acknowledgement required' : ''}</small>
     <div style="white-space:pre-wrap">${esc(n.body)}</div>
     ${attachmentsHtml(n, staff || !n.withdrawnAt)}${manage}${earlier}</div>
@@ -298,6 +312,11 @@ async function detail(ctx) {
   ctx.el.querySelector('#n-ack')?.addEventListener('click', async () => {
     const ok = await attempt(() => api.notices.acknowledge(id), 'Acknowledged');
     if (ok.ok) ctx.rerender();
+  });
+  ctx.el.addEventListener('click', async (e) => {
+    const on = e.target.closest('[data-called]'), off = e.target.closest('[data-uncalled]');
+    if (on && (await attempt(() => api.notices.markCalled(id, on.dataset.called), 'Marked as called')).ok) ctx.rerender();
+    if (off && (await attempt(() => api.notices.unmarkCalled(id, off.dataset.uncalled), 'Call mark removed')).ok) ctx.rerender();
   });
   ctx.el.querySelector('#n-correct')?.addEventListener('click', async () => { if (await correctModal(ctx, n)) { toast('Notice corrected'); ctx.rerender(); } });
   ctx.el.querySelector('#n-withdraw')?.addEventListener('click', async () => { if (await withdrawModal(ctx, n)) { toast('Notice withdrawn'); ctx.rerender(); } });

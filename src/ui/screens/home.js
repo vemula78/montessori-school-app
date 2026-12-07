@@ -64,6 +64,9 @@ async function parentHome(ctx) {
       }
     }
   } catch { /* the calendar still lists the meeting */ }
+  // urgent notices not yet read: above everything else until the notice is opened (opening marks it read)
+  let urgent = [];
+  try { urgent = await api.notices.urgentUnread(); } catch { /* the notice list still shows them */ }
   // "please send" requests from the diary (#83) of the last week that the family has not answered; answered in the diary
   const send = (db.diaryEntries || []).filter((e) => e.type === 'needs' && !e.ackAt && e.date >= addDays(today, -7) && kids.some((k) => k.id === e.studentId && k.status === 'active'));
 
@@ -105,9 +108,10 @@ async function parentHome(ctx) {
         ${k.routeId ? '<a class="kpi" href="#/bus" style="text-decoration:none;color:inherit"><div class="v">Bus</div><div class="l">tracking</div></a>' : `<div class="kpi"><div class="v">${DASH}</div><div class="l">no bus</div></div>`}
       </div>
       ${month}
-      <a class="btn sm" href="#/care?student=${esc(k.id)}">Absences &amp; pick-up</a></div>`);
+      <div class="row"><a class="btn sm" href="#/care?student=${esc(k.id)}">Absences &amp; pick-up</a><a class="btn sm" href="#/medication">Medicines at school</a></div></div>`);
   }
   return `
+    ${urgent.map((n) => `<a class="urgent-note" href="#/notices/${esc(n.id)}"><strong>Urgent:</strong> ${esc(n.title)} <span class="open">Read now &rarr;</span></a>`).join('')}
     <div class="page-head"><div><h1>Hello${g ? ', ' + esc(g.firstName) : ''}</h1><div class="sub">${fdate(today)}</div></div></div>
     ${pending.length ? `<div class="banner warn"><div class="row between"><span><strong>${esc(pending.length)} notice${pending.length === 1 ? ' needs' : 's need'} your acknowledgement.</strong></span><a class="btn sm" href="#/notices">Open notices</a></div></div>` : ''}
     ${meetings.join('')}
@@ -157,10 +161,13 @@ async function teacherHome(ctx) {
   const evs = await upcomingEvents(ctx);
   const me = db.staff.find((x) => x.id === persona.staffId);
   const unseen = leave.filter((r) => r.status === 'active' && !r.seenAt).length;
+  let medDue = 0;
+  try { medDue = (await api.medication.today()).due; } catch { /* the Medicines page shows them */ }
   return `
     <div class="page-head"><div><h1>Good day, ${esc(me?.firstName || 'teacher')}</h1><div class="sub">${fdate(today)}</div></div></div>
     ${unread ? `<div class="banner"><div class="row between"><span><strong>${esc(unread)} unread parent message${unread === 1 ? '' : 's'}.</strong></span><a class="btn sm" href="#/messages">Open messages</a></div></div>` : ''}
     ${unseen ? `<div class="banner"><div class="row between"><span><strong>${esc(unseen)} absence${unseen === 1 ? '' : 's'} reported by parents, not yet seen.</strong></span><a class="btn sm" href="#/attendance">Open the register</a></div></div>` : ''}
+    ${medDue ? `<div class="banner warn"><div class="row between"><span><strong>${esc(medDue)} medicine dose${medDue === 1 ? '' : 's'} due today.</strong></span><a class="btn sm" href="#/medication">Open medicines</a></div></div>` : ''}
     <div class="stack">${rows.join('') || empty('No programme assigned')}</div>
     <div class="row between" style="margin-top:20px"><h2 style="margin:0">Coming up</h2><a class="btn sm" href="#/calendar">Calendar</a></div>${eventList(evs)}`;
 }
@@ -212,6 +219,8 @@ async function adminHome(ctx) {
   } catch { busFail += 1; }
   let leavePending = 0, away = [];
   try { leavePending = await api.hr.pendingCount(); away = await api.hr.awayToday(); } catch { /* the Staff leave page shows them */ }
+  let docs = null;
+  try { docs = await api.staffDocs.attention(); } catch { /* the Staff documents page shows them */ }
   const evs = await upcomingEvents(ctx);
   const notices = indexBy(db.notices);
   const awaiting = db.noticeReceipts.filter((r) => notices.get(r.noticeId)?.requiresAck && !r.ackAt);
@@ -235,6 +244,9 @@ async function adminHome(ctx) {
     awaitingNotices && ['#/notices', 'bell', `${plural(awaitingNotices, 'notice', 'notices')} awaiting acknowledgement (${plural(awaiting.length, 'parent', 'parents')})`],
     overdueKids && ['#/reports', 'rupee', `${plural(overdueKids, 'child', 'children')} with overdue fees`],
     leavePending && ['#/staff-leave', 'calendar', `${plural(leavePending, 'staff leave request', 'staff leave requests')} waiting`],
+    docs && docs.total > 0 && (docs.expired + docs.expiring
+      ? [ctx.href('/staff-documents', { filter: 'expiring' }), 'shield', `${plural(docs.expired + docs.expiring, 'staff document', 'staff documents')} expired or expiring within 30 days${docs.missing ? `, ${docs.missing} missing` : ''}`]
+      : [ctx.href('/staff-documents', { filter: 'missing' }), 'shield', `${plural(docs.missing, 'driver', 'drivers')} with no valid driving licence on record`]),
     openRequests && [ctx.href('/admin', { tab: 'requests' }), 'shield', `${plural(openRequests, 'open data request', 'open data requests')} (privacy law: answer promptly)`],
     undecided && ['#/settings', 'shield', `${plural(undecided, 'kind of record has', 'kinds of record have')} no retention period yet, so nothing of that kind is ever deleted`],
     leftNoDate && [ctx.href('/people', { status: 'nodate' }), 'users', `${plural(leftNoDate, 'child', 'children')} left without a leaving date (needed for deleting their records on time)`],
