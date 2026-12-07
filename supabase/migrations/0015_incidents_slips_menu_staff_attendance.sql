@@ -82,12 +82,13 @@ create policy read_scoped on public.incidents for select to authenticated using 
     when 'teacher' then exists (select 1 from public.students s where s.id = student_id and s.program_id = any ((select app.my_program_ids())::text[]))
     when 'parent' then shared_at is not null and student_id = any ((select app.my_student_ids())::text[])
     else false end);
+-- slips.doc, qualified: inside the parent's sub-select a bare doc would be the student's document
 create policy read_scoped on public.slips for select to authenticated using (
   case (select app.my_role())
     when 'admin' then true
     when 'teacher' then jsonb_array_length(doc->'programIds') = 0 or doc->'programIds' ?| (select app.my_program_ids())::text[]
     when 'parent' then exists (select 1 from public.students s where s.id = any ((select app.my_student_ids())::text[])
-      and (jsonb_array_length(doc->'programIds') = 0 or doc->'programIds' ? s.program_id))
+      and (jsonb_array_length(slips.doc->'programIds') = 0 or slips.doc->'programIds' ? s.program_id))
     else false end);
 create policy read_scoped on public.slip_replies for select to authenticated using (
   case (select app.my_role())
