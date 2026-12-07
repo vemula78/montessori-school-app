@@ -11,7 +11,7 @@ import { todayISO, addDays, isWeekend, dateRange } from '../domain/dates.js';
 import { appendAudit } from '../domain/audit.js';
 import { createEvent, isWorkingDay } from '../domain/calendar.js';
 import { saveStructure, generateInvoices, recordPayment, cancelPayment, refund, cancelInvoice, mockOnlinePayment, invoiceBalance } from '../domain/fees.js';
-import { sendNotice, markNoticeRead, acknowledgeNotice, openThread, replyThread, markThreadRead, closeThread, markNoticeCalled } from '../domain/messaging.js';
+import { sendNotice, markNoticeRead, acknowledgeNotice, openThread, replyThread, markThreadRead, closeThread, markNoticeCalled, markStaffNoticeRead, acknowledgeStaffNotice } from '../domain/messaging.js';
 import { markAttendance } from '../domain/attendance.js';
 import { addDiaryEntry, acknowledgeNeed, markNeedReceived } from '../domain/diary.js';
 import { requestLeave, markLeaveSeen, addPickupContact, recordPickup } from '../domain/care.js';
@@ -30,6 +30,7 @@ import { recordIncident, reviewIncident, acknowledgeIncident } from '../domain/i
 import { createSlip, replySlip } from '../domain/slips.js';
 import { saveWeek, weekStart as menuWeekStart, weekDays as menuWeekDays } from '../domain/menu.js';
 import { markStaff, checkIn, assignCover, approvedLeaveOn } from '../domain/staff-attendance.js';
+import { fileContactRequest } from '../domain/contact-requests.js';
 import { starterPresentations } from '../domain/curriculum-starter.js';
 import { CONSENT_VERSION } from '../domain/commands.js';
 import { startTrip, recordPosition, markChild, endTrip } from '../domain/transport.js';
@@ -755,6 +756,18 @@ export function buildSeed(now = new Date()) {
     if (isWorkingDay(db, today) && now.getHours() >= 9) checkIn(db, {}, at(tea(ID.tPA), today, 8, 40), ID.tPA, '08:40');
     const away = (db.staffLeaveRequests || []).find((r) => r.staffId === ID.tFloat && r.status === 'approved' && r.fromDate >= today);
     if (away) assignCover(db, { date: away.fromDate, programId: P.pb, coverStaffId: ID.tPB, absentStaffId: ID.tFloat, note: 'Primary B teacher takes the whole day (sample)' }, at(ADMIN, today, 8, 0));
+
+    // schema v10 (Phase 6B): a staff circular the Primary A teacher has read and acknowledged; a notice the principal
+    // scheduled for the day after tomorrow at 08:00 (it goes out on its own when the demo is opened after that); one family's
+    // open request to change their alternate phone
+    const circular = sendNotice(db, { title: 'Staff meeting on Friday (sample)', body: 'All staff meet in the library at 16:00 on Friday to plan the term. Sample text for the demo.',
+      audience: { scope: 'staff' }, requiresAck: true, important: false }, at(ADMIN, d1, 16, 0));
+    markStaffNoticeRead(db, circular.id, ID.tPA, at(tea(ID.tPA), d1, 16, 20));
+    acknowledgeStaffNotice(db, circular.id, ID.tPA, at(tea(ID.tPA), d1, 16, 21));
+    sendNotice(db, { title: 'Library books go home on Monday (sample)', body: 'Each child brings home one library book on Monday. Please return it by Friday. Sample text for the demo.',
+      audience: { scope: 'school' }, requiresAck: false, important: false, sendAt: `${addDays(today, 2)}T08:00` }, at(ADMIN, d1, 17, 0));
+    const asker = db.guardians[4];
+    fileContactRequest(db, asker.id, { altPhone: fakePhone(478) }, at({ role: 'parent', id: asker.id }, d1, 19, 0));
   }
 
   // ---------------------------------------------------------------- one ended simulated trip (previous school day)

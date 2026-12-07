@@ -20,6 +20,8 @@ const N = {
   audit: { path: '/audit', label: 'Audit log', icon: 'shield' },
   children: { path: '/people', label: 'Children & families', icon: 'users', short: 'Children' },
   myLeave: { path: '/my-leave', label: 'My leave', icon: 'calendar' },
+  contactRequests: { path: '/contact-details', label: 'Contact-detail requests', icon: 'users', short: 'Contacts' },
+  myContacts: { path: '/contact-details', label: 'My contact details', icon: 'users', short: 'Contacts' },
   staffLeave: { path: '/staff-leave', label: 'Staff leave', icon: 'users' },
   medication: { path: '/medication', label: 'Medicines', icon: 'check' },
   staffDocs: { path: '/staff-documents', label: 'Staff documents', icon: 'shield', short: 'Documents' },
@@ -40,11 +42,11 @@ const N = {
 };
 
 export const NAV = {
-  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'analytics', 'audit', 'children', 'admissions', 'inventory', 'incidents', 'slips', 'menu', 'setup', 'staffAttendance', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
+  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'analytics', 'audit', 'children', 'contactRequests', 'admissions', 'inventory', 'incidents', 'slips', 'menu', 'setup', 'staffAttendance', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
   teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'inventory', 'incidents', 'slips', 'menu', 'myAttendance', 'myLeave', 'myDocs'],
-  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'analytics', 'calendar', 'admissions', 'inventory', 'menu', 'myAttendance', 'myLeave', 'myDocs', 'audit'],
-  parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees', 'medication', 'incidents', 'slips', 'menu'],
-  driver: ['home', 'trip', 'calendar', 'myAttendance', 'myLeave', 'myDocs'],
+  accountant: ['home', 'notices', 'fees', 'messages', 'structures', 'reports', 'analytics', 'calendar', 'admissions', 'inventory', 'menu', 'myAttendance', 'myLeave', 'myDocs', 'audit'],
+  parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees', 'medication', 'incidents', 'slips', 'menu', 'myContacts'],
+  driver: ['home', 'trip', 'notices', 'calendar', 'myAttendance', 'myLeave', 'myDocs'],
 };
 
 // Extra rail items in the real app, inserted before the named existing item. The demo's menus are left exactly as they were.

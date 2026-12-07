@@ -17,7 +17,7 @@ const TODAY = todayISO(NOW);
 const ctx = (role, id) => ({ actor: { role, id }, now: NOW.toISOString(), today: TODAY });
 
 test('schema v7: migrate v6 → v7 adds medAuthorisations, medDoses and staffDocuments empty and changes nothing else; the seed is valid', () => {
-  assert.equal(SCHEMA_VERSION, 9);
+  assert.equal(SCHEMA_VERSION, 10);
   assert.deepEqual(V7_COLLECTIONS, ['medAuthorisations', 'medDoses', 'staffDocuments']);
   for (const c of V7_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v6 = buildSeed(NOW);

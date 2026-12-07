@@ -7,7 +7,7 @@
 //   slice      which revision-guarded slice the command writes ('ledger'|'messaging'|'calendar'|'transport'|
 //              'classroom'|'people'|'account'|'settlement'|'export'|'erasure'|'learning'|'retention'|'rights'|'care'|'setup'|'hr'|
 //              'evaluations'|'signatures'|'health'|'medication'|'staffDocs'|'admissions'|'inventory'|'incidents'|'slips'|'menu'|
-//              'staffAttendance'); the server
+//              'staffAttendance'|'contacts'); the server
 //              loads that slice's collections.
 //   authorize(p, db, args)   throws DomainError NOT_ALLOWED / NOT_FOUND; p = persona (see personaFor)
 //   run(db, args, ctx, p)    mutates db and returns the api result (same shape in both modes)
@@ -64,6 +64,7 @@ import * as INC from './incidents.js';
 import * as SL from './slips.js';
 import * as MN from './menu.js';
 import * as SA from './staff-attendance.js';
+import * as CR from './contact-requests.js';
 import { nowHHMM } from './dates.js';
 
 export const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver', parent: 'Parent' };
@@ -159,9 +160,25 @@ export function canManageNotice(p, db, noticeId) {
   if (p.role === 'admin') return n;
   if (p.role === 'teacher') {
     const ps = M.audiencePrograms(db, n.audience);
-    if (n.createdBy === p.staffId || (ps !== null && (ps.length === 0 || ps.some(x => p.programIds.includes(x))))) return n;
+    if (n.createdBy === p.staffId) return n;
+    // a scheduled draft (schema v10) is its author's and the principals' alone, even when it is for this teacher's programme
+    if (M.isScheduledDraft(n)) return fail('NOT_FOUND', 'Notice not found');
+    if (ps !== null && (ps.length === 0 || ps.some(x => p.programIds.includes(x)))) return n;
   }
   return deny('Not your notice');
+}
+/** A scheduled draft its author or a principal may edit or cancel (schema v10); others are told it does not exist. */
+export function canManageDraft(p, db, noticeId) {
+  const n = byId(db.notices, noticeId);
+  if (!n || (p.role !== 'admin' && n.createdBy !== p.staffId)) fail('NOT_FOUND', 'Notice not found');
+  return n;
+}
+/** The teacher's audience rule (own programmes only, never the whole school, a route or the staff). */
+function teacherAudience(p, db, a) {
+  if (p.role !== 'teacher') return;
+  if (!a || a.scope === 'school') deny('Teachers can message their own programs only');
+  const ps = M.audiencePrograms(db, a);
+  if (!ps || !ps.length || ps.some(x => !p.programIds.includes(x))) deny('Teachers can message their own programs only');
 }
 /** May persona p read this conversation? The principal all; a teacher their programmes' (not the office's); the accountant
  * the fee office's; a parent their own. (RLS states the same rule, migration 0011.) */
@@ -223,14 +240,11 @@ export const COMMANDS = {
   // ---- notices / threads (messaging)
   'notices.send': {
     slice: 'messaging',
+    // input.sendAt ('YYYY-MM-DDTHH:MM', IST, on a quarter hour): a scheduled draft (schema v10), same audience rules;
+    // audience {scope:'staff', roles?} is a staff circular, the principal's only
     authorize(p, db, [input]) {
       allow(p, 'admin', 'teacher');
-      if (p.role === 'teacher') {
-        const a = input && input.audience;
-        if (!a || a.scope === 'school') deny('Teachers can message their own programs only');
-        const ps = M.audiencePrograms(db, a);
-        if (!ps || !ps.length || ps.some(x => !p.programIds.includes(x))) deny('Teachers can message their own programs only');
-      }
+      teacherAudience(p, db, input && input.audience);
     },
     // input.attachmentIds: files this person uploaded first (notices.uploadFile), at most three, bound in the same write
     run(db, [input], ctx) {
@@ -318,8 +332,29 @@ export const COMMANDS = {
     authorize: (p, db, [id, guardianId]) => { allow(p, 'admin', 'teacher'); canManageNotice(p, db, id); callerSeesFamily(p, db, id, guardianId); },
     run: (db, [id, guardianId], ctx) => M.markNoticeCalled(db, id, guardianId, false, ctx),
   },
-  'notices.markRead': { slice: 'messaging', authorize: p => allow(p, 'parent'), run: (db, [noticeId], ctx, p) => M.markNoticeRead(db, noticeId, p.guardianId, ctx) },
-  'notices.acknowledge': { slice: 'messaging', authorize: p => allow(p, 'parent'), run: (db, [noticeId], ctx, p) => M.acknowledgeNotice(db, noticeId, p.guardianId, ctx) },
+  // a parent their family receipt; a staff member (schema v10) the receipt of a staff circular sent to them
+  'notices.markRead': {
+    slice: 'messaging', authorize: p => allow(p, 'parent', 'teacher', 'accountant', 'driver'),
+    run: (db, [noticeId], ctx, p) => (p.role === 'parent' ? M.markNoticeRead(db, noticeId, p.guardianId, ctx) : M.markStaffNoticeRead(db, noticeId, p.staffId, ctx)),
+  },
+  'notices.acknowledge': {
+    slice: 'messaging', authorize: p => allow(p, 'parent', 'teacher', 'accountant', 'driver'),
+    run: (db, [noticeId], ctx, p) => (p.role === 'parent' ? M.acknowledgeNotice(db, noticeId, p.guardianId, ctx) : M.acknowledgeStaffNotice(db, noticeId, p.staffId, ctx)),
+  },
+  /** editScheduled(noticeId, {title?, body?, audience?, requiresAck?, important?, sendAt?}) — the author or a principal, before it goes out. */
+  'notices.editScheduled': {
+    slice: 'messaging',
+    authorize: (p, db, [id, patch]) => { allow(p, 'admin', 'teacher'); canManageDraft(p, db, id); if (patch && patch.audience !== undefined) teacherAudience(p, db, patch.audience); },
+    run: (db, [id, patch], ctx) => M.editScheduledNotice(db, id, patch || {}, ctx),
+  },
+  /** cancelScheduled(noticeId) — the author or a principal; it never goes out. */
+  'notices.cancelScheduled': {
+    slice: 'messaging',
+    authorize: (p, db, [id]) => { allow(p, 'admin', 'teacher'); canManageDraft(p, db, id); },
+    run: (db, [id], ctx) => M.cancelScheduledNotice(db, id, ctx),
+  },
+  /** System (cron-trips every 15 minutes; the demo api on load and on the notices screen): every draft whose time has come, once. */
+  'notices.sendDue': { slice: 'messaging', authorize: p => allow(p, 'system'), run: (db, args, ctx) => M.sendDueNotices(db, ctx) },
   'threads.open': {
     slice: 'messaging',
     // to: 'teacher' (default) | 'accountant' (the fee office) | 'principal'. A teacher opens teacher conversations only, the
@@ -729,6 +764,18 @@ export const COMMANDS = {
     slice: 'staffAttendance', authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'coverAssignments', id, 'Cover'); },
     run: (db, [id], ctx) => SA.cancelCover(db, id, ctx),
   },
+  // ---- contact-detail requests (slice 'contacts', schema v10; src/domain/contact-requests.js): a parent asks to change their
+  // own phone, alternate phone or postal address; the principal approves (people.updateGuardian's logic) or declines.
+  /** request({phone?, altPhone?, address?}) → the request — a parent, for themself only; one open at a time. */
+  'contacts.request': { slice: 'contacts', authorize: p => allow(p, 'parent'), run: (db, [a], ctx, p) => CR.fileContactRequest(db, p.guardianId, a || {}, ctx) },
+  'contacts.approve': {
+    slice: 'contacts', authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'contactRequests', id, 'Request'); },
+    run: (db, [id], ctx) => CR.approveContactRequest(db, id, ctx),
+  },
+  'contacts.decline': {
+    slice: 'contacts', authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'contactRequests', id, 'Request'); },
+    run: (db, [id, reason], ctx) => CR.declineContactRequest(db, id, reason, ctx),
+  },
 
   // ---- health (slice 'health'; src/domain/health.js): allergies and medical alerts, set by the principal or a parent
   /** set({studentId, allergies?, medical?, notes?}) → {studentId, name, allergies, medical, notes, updatedAt, updatedByRole}. */
@@ -832,7 +879,7 @@ export const COMMANDS = {
       const label = `Erased-${n}`;
       const kids = childrenOf(db, g.id);
       const prior = { firstName: g.firstName, lastName: g.lastName, phone: g.phone, email: g.email };
-      Object.assign(g, { firstName: label, lastName: '', phone: '', email: '', relation: '' });
+      Object.assign(g, { firstName: label, lastName: '', phone: '', email: '', relation: '', ...('altPhone' in g ? { altPhone: '' } : {}), ...('address' in g ? { address: '' } : {}) });
       const threadIds = new Set(db.threads.filter(t => t.guardianId === g.id).map(t => t.id));
       let messages = 0;
       for (const m of db.messages) {
@@ -844,12 +891,15 @@ export const COMMANDS = {
       let incidentComments = 0, slipNotes = 0;
       for (const r of db.incidents || []) if (r.ackBy === g.id && r.ackComment) { r.ackComment = ''; incidentComments++; }
       for (const r of db.slipReplies || []) if (r.guardianId === g.id && r.note) { r.note = ''; slipNotes++; }
+      // schema v10: the guardian's requests to change their contact details are deleted (they hold the old and new details)
+      const contactRequests = (db.contactRequests || []).filter(r => r.guardianId === g.id).length;
+      if (contactRequests) db.contactRequests = db.contactRequests.filter(r => r.guardianId !== g.id);
       const revokedUserIds = [];
       for (const u of db.appUsers || []) if (u.guardianId === g.id) { u.status = 'revoked'; revokedUserIds.push(u.id); }
       let invitesRevoked = 0;
       for (const i of db.invites || []) if (i.guardianId === g.id && !i.redeemedAt && !i.revokedAt) { i.revokedAt = ctx.now; invitesRevoked++; }
       const importRows = was ? 0 : I.redactGuardianInImportRows(db, prior, kids.map(k => k.admissionNo));
-      const erased = { guardianDetails: true, messages, leaveReasons, incidentComments, slipNotes, signIns: revokedUserIds.length, invitesRevoked, importRows };
+      const erased = { guardianDetails: true, messages, leaveReasons, incidentComments, slipNotes, contactRequests, signIns: revokedUserIds.length, invitesRevoked, importRows };
       const retained = [
         `Fee records (invoices, payments, refunds, receipts) are kept as the law requires; the payer now shows as ${label}.`,
         "The children's own school records (enrolment, attendance, diary, fees, absences and pick-ups) stay under the school's retention schedule; the reasons this guardian gave for absences were erased.",
@@ -1603,7 +1653,8 @@ export const SLICES = {
   ledger: { reads: [...BASE, 'calendarEvents', 'feeStructures', 'invoices', 'payments', 'refunds', 'credits', 'importBatches', 'importRows', 'erasureRequests', 'paymentClaims'],
     writes: ['school', 'counters', 'academicYears', 'students', 'guardians', 'staff', 'feeHeads', 'feeStructures', 'invoices', 'payments', 'refunds', 'credits', 'importBatches', 'erasureRequests', 'paymentClaims'] },
   // noticeFiles (wave 2): attachments, staged by their uploader and bound when a notice is sent or corrected
-  messaging: { reads: [...BASE, 'notices', 'noticeReceipts', 'threads', 'messages', 'noticeFiles'], writes: ['notices', 'noticeReceipts', 'threads', 'messages', 'noticeFiles'] },
+  // noticeStaffReceipts (schema v10): staff circulars' receipts
+  messaging: { reads: [...BASE, 'notices', 'noticeReceipts', 'threads', 'messages', 'noticeFiles', 'noticeStaffReceipts'], writes: ['notices', 'noticeReceipts', 'threads', 'messages', 'noticeFiles', 'noticeStaffReceipts'] },
   calendar: { reads: [...BASE, 'calendarEvents'], writes: ['calendarEvents'] },
   // pickupContacts: a drop records who received the child (someone on the family's list)
   transport: { reads: [...BASE, 'calendarEvents', 'trips', 'pickupContacts'], writes: ['trips'] },
@@ -1614,16 +1665,16 @@ export const SLICES = {
   settlement: { reads: [...BASE, 'invoices', 'payments', 'refunds', 'settlementLines'], writes: ['settlementLines'] },
   export: { reads: [...BASE, 'invoices', 'payments', 'refunds', 'credits', 'notices', 'noticeReceipts', 'threads', 'messages', 'attendance', 'diaryEntries', 'consents',
     'trips', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents',
-    'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims', ...MEDICATION, 'incidents', 'slips', 'slipReplies'], writes: [] },
+    'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims', ...MEDICATION, 'incidents', 'slips', 'slipReplies', 'contactRequests'], writes: [] },
   // erasure scrubs the absence reasons the guardian wrote (leaveRequests)
-  erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies'],
-    writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies'] },
+  erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies', 'contactRequests'],
+    writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies', 'contactRequests'] },
   // the data-rights desk (schema v3); erasure also writes it (anonymise closes the guardian's erasure requests)
   rights: { reads: [...BASE, 'dataRequests', 'erasureRequests', 'consents'], writes: ['dataRequests'] },
   // learning records are loaded per child (hints) except for system sweeps; consents are read for the photo rule
   learning: { reads: [...BASE, 'consents', ...LEARNING], writes: LEARNING },
   // the only slice whose command removes rows (retention.purge, system only); persist's allow-list matches PURGEABLE
-  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries', 'incidents', 'slipReplies'], writes: RT.PURGEABLE },
+  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries', 'incidents', 'slipReplies', 'contactRequests'], writes: RT.PURGEABLE },
   // schema v4: absences reported in advance, pick-up people and the pick-up log (small tables: loaded whole)
   // ptmSlots (wave 2): meeting slots and their bookings; calendarEvents: the meeting each slot belongs to
   care: { reads: [...BASE, ...CARE, 'calendarEvents'], writes: CARE },
@@ -1648,6 +1699,8 @@ export const SLICES = {
   slips: { reads: [...BASE, 'calendarEvents', 'slips', 'slipReplies'], writes: ['slips', 'slipReplies'] },
   menu: { reads: [...BASE, 'menuWeeks'], writes: ['menuWeeks'] },
   staffAttendance: { reads: [...BASE, 'calendarEvents', 'staffLeaveRequests', 'staffAttendance', 'coverAssignments'], writes: ['staffAttendance', 'coverAssignments'] },
+  // schema v10: a parent's request to change their own contact details; approving it writes the guardian (people.updateGuardian)
+  contacts: { reads: [...BASE, 'contactRequests'], writes: ['contactRequests', 'guardians'] },
 };
 /** Server-only collections (not part of the Db document; consents joined it in schema v2). */
 export const SERVER_COLLECTIONS = ['invites', 'appUsers', 'erasureRequests', 'importBatches', 'importRows', 'settlementLines', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents'];

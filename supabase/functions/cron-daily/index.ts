@@ -1,5 +1,5 @@
 // POST /cron-daily (header X-Cron-Secret; verify_jwt=false). Called by pg_cron at 08:00 IST via pg_net, and every
-// 15 minutes with body {"steps":["trips","photosCleanup"]} (stale trips, photo clean-up). Steps, each counted in the response (nothing
+// 15 minutes (cron-trips) with body {"steps":["trips","photosCleanup","noticesDue"]} (stale trips, photo clean-up, scheduled notices; 0016). Steps, each counted in the response (nothing
 // silently skipped; every list is read page by page, never cut at the API's 1000-row cap):
 //   1. fee reminders (T−3, due day, +7, +14 of the effective due date): claimed atomically in reminders_sent (a
 //      concurrent run gets nothing to send), pushed to guardians with push consent for that child, then marked sent
@@ -24,6 +24,9 @@
 //  13. filesCleanup (schema v5): delete the objects of removed signatures and notice files not deleted yet (a failure at
 //      removal), remove notice files staged for 24 hours and never sent, and delete objects in the signatures and
 //      notice-files buckets that no row points at, once they are an hour old (an upload in flight is never touched)
+//  14. noticesDue (schema v10; also every 15 minutes in cron-trips): scheduled notices whose time has come are sent once
+//      (notices.sendDue: receipts, sentAt, audit) and pushed like a normal send. Retention (step 10) also deletes parents'
+//      contact-detail requests 90 days after the principal's decision (contactRequestsDue)
 // Every step runs; the answer is HTTP 500 {ok:false, failedSteps, report} if any step threw, if a privacy step (photo
 // consent sweep, retention, photo cleanup, erasure clean-up) reports errors[] / failed > 0, or if gateway events reached
 // the retry cap in the last 7 days (failedStepsOf, _shared/cron.js). A failed push in the reminders step is routine
@@ -38,7 +41,7 @@ import { CORS, errorResponse, json, coded } from '../_shared/http.ts';
 import { rest, restAll, restCount, rpc } from '../_shared/db.ts';
 import { runCommand } from '../_shared/persist.ts';
 import { system } from '../_shared/authz.ts';
-import { deliver } from '../_shared/push.ts';
+import { deliver, fanOut } from '../_shared/push.ts';
 import { settleEvent } from '../_shared/gateway.ts';
 import { finishErasure } from '../_shared/erasure.ts';
 import { timingSafeEqual } from '../_shared/razorpay.js';
@@ -58,7 +61,7 @@ import { failedStepsOf, reminderStatus, healthcheckUrl } from '../_shared/cron.j
 const CRON_SECRET = Deno.env.get('CRON_SECRET') ?? '';
 const HEALTHCHECK_URL = Deno.env.get('HEALTHCHECK_URL') ?? '';
 const TRIP_MAX_MS = 3 * 3600_000, STALE_MS = 20 * 60_000, POSITIONS_DAYS = 30, SIGN_IN_DAYS = 90, MAX_EVENT_ATTEMPTS = 10, STRANDED_MS = 10 * 60_000;
-const ALL_STEPS = ['reminders', 'gatewayRetries', 'trips', 'positionsPruned', 'invites', 'requestLogsPruned', 'erasureCleanup', 'photosConsentSweep', 'retention', 'photosCleanup', 'signInEventsPruned', 'filesCleanup'];
+const ALL_STEPS = ['reminders', 'gatewayRetries', 'trips', 'positionsPruned', 'invites', 'requestLogsPruned', 'erasureCleanup', 'photosConsentSweep', 'retention', 'photosCleanup', 'signInEventsPruned', 'filesCleanup', 'noticesDue'];
 
 async function step<T>(report: Record<string, unknown>, only: Set<string>, name: string, fn: () => Promise<T>) {
   if (!only.has(name)) return;
@@ -196,12 +199,12 @@ Deno.serve(async (req) => {
       const expire = [...new Set(Object.values(plan.categories).flatMap((c: any) => c.expire))];
       const deletes: Record<string, string[]> = {};
       // schema v8: admissions enquiries due under their fixed rule (plan.enquiries) go in the same purge
-      for (const c of [...Object.values(plan.categories), plan.enquiries] as any[]) for (const [col, keys] of Object.entries(c.deletes)) deletes[col] = [...new Set([...(deletes[col] || []), ...(keys as string[])])];
+      for (const c of [...Object.values(plan.categories), plan.enquiries, plan.contactRequests] as any[]) for (const [col, keys] of Object.entries(c.deletes)) deletes[col] = [...new Set([...(deletes[col] || []), ...(keys as string[])])];
       const due = Object.fromEntries(Object.entries(plan.categories).map(([k, c]: [string, any]) => [k, { months: c.months, students: c.students.length, due: c.due }]));
       const purged = expire.length || Object.keys(deletes).length
         ? (await runCommand('retention.purge', [{ expire, deletes }], system('cron-daily'))).result
         : { requested: 0, expired: 0, deleted: {}, skipped: 0 };
-      return { asOf: today, leftWithoutDate: plan.leftWithoutDate.length, due, enquiriesDue: plan.enquiries.due, purged };
+      return { asOf: today, leftWithoutDate: plan.leftWithoutDate.length, due, enquiriesDue: plan.enquiries.due, contactRequestsDue: plan.contactRequests.due, purged };
     });
 
     await step(report, only, 'photosCleanup', async () => ({ ...(await cleanupDeleting(null)), ...(await sweepPhotos(nowMs)) }));
@@ -220,6 +223,15 @@ Deno.serve(async (req) => {
       const fileOrphansDeleted = fileOrphans.length ? await removeObjects(NOTICE_FILE_BUCKET, fileOrphans) : 0;
       return { signaturesRemoved: sig.removed, signatureObjectsDeleted: sig.objectsDeleted, orphanObjectsDeleted: orphanObjectsDeleted + fileOrphansDeleted,
         stagedFilesExpired: expired, noticeFilesRemoved: nf.removed, noticeFileObjectsDeleted: nf.objectsDeleted, errors: [...sig.errors, ...nf.errors] };
+    });
+
+    // schema v10: scheduled notices whose time has come go out once (the command re-checks every draft; a concurrent run
+    // conflicts on the messaging revision, re-runs on fresh data and finds nothing left), then the normal push
+    await step(report, only, 'noticesDue', async () => {
+      const run = await runCommand('notices.sendDue', [], system('cron-trips'));
+      const sent = run.result?.sent || [];
+      const push = sent.length ? await fanOut('notices.sendDue', run) : null;
+      return { sent: sent.length, noticeIds: sent.map((n: any) => n.id), push };
     });
 
     // every step ran; any failure makes the whole run a failure the scheduler can see (audit C6)

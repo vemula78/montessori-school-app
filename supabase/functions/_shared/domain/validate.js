@@ -180,8 +180,12 @@ function checks(db, add, v) {
     if (a.scope === 'program') for (const p of a.programIds || []) ref('notice', n.id, 'audience.programIds', 'programs', p);
     else if (a.scope === 'students') for (const s of a.studentIds || []) ref('notice', n.id, 'audience.studentIds', 'students', s);
     else if (a.scope === 'route') for (const r of a.routeIds || []) ref('notice', n.id, 'audience.routeIds', 'routes', r);
+    else if (a.scope === 'staff') { for (const r of a.roles || []) if (!['teacher', 'accountant', 'driver'].includes(r)) add('BAD_AUDIENCE', 'notice', n.id, `unknown staff role ${r}`); } // v10 circular
     else if (a.scope !== 'school') add('BAD_AUDIENCE', 'notice', n.id, 'unknown audience scope');
   }
+  // schema v10: a staff circular's receipts name a notice and a staff member
+  for (const r of db.noticeStaffReceipts || []) { ref('noticeStaffReceipt', r.id, 'noticeId', 'notices', r.noticeId); ref('noticeStaffReceipt', r.id, 'staffId', 'staff', r.staffId); }
+  for (const r of db.contactRequests || []) ref('contactRequest', r.id, 'guardianId', 'guardians', r.guardianId);
   const recKeys = new Set();
   for (const r of db.noticeReceipts) {
     const k = `${r.noticeId}|${r.guardianId}`;

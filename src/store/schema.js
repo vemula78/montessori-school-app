@@ -2,13 +2,14 @@
 // Conventions: ids are prefixed strings; money is integer paise; dates are 'YYYY-MM-DD';
 // timestamps are ISO-8601 UTC strings ('2026-10-02T07:42:00.000Z').
 
-export const SCHEMA_VERSION = 9; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
+export const SCHEMA_VERSION = 10; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
 // v3 (administration): dataRequests (the data-rights desk), school.announcement
 // v4 (care): leaveRequests, pickupContacts, pickups
 // v6 (staff leave): leaveTypes, staffLeaveRequests, leaveAdjustments
 // v7 (batch 2): medAuthorisations, medDoses (medication), staffDocuments; notices.urgent and receipt.calledAt/calledBy (no new list)
 // v8 (Phase 4): enquiries (admissions), inventoryItems, inventoryMovements; programs.capacity, diaryEntries.receivedAt/receivedBy (no new list)
 // v9 (Phase 5): incidents, slips, slipReplies, menuWeeks, staffAttendance, coverAssignments
+// v10 (Phase 6B): noticeStaffReceipts (staff circulars), contactRequests; notices.sendAt/sentAt/cancelledAt (scheduled), guardians.altPhone/address
 // v5 (wave 2): evaluations (annual Progress Report), signatures, noticeFiles; students.level/levelAy, healthAlerts; school
 //     settings (reportFooter, directorName, privacyContact, officeHours, upi)
 
@@ -188,6 +189,11 @@ export const SCHEMA_VERSION = 9; // v2 (Phase 3): learning collections, consents
  * @typedef {{id:string, staffId:string, date:string, status:'present'|'halfDay'|'late'|'absent'|'onLeave', time:string|null, note:string,
  *   markedBy:string, markedByRole:string, markedAt:string, self:boolean, history:Object[]}} StaffAttendance
  *   A staff member's day (v9), id `sat-<date>-<staffId>`.
+ * @typedef {{id:string, noticeId:string, staffId:string, readAt:string|null, ackAt:string|null}} NoticeStaffReceipt
+ *   A staff circular's receipt (v10), id `nsr-<noticeId>-<staffId>`.
+ * @typedef {{id:string, guardianId:string, changes:{phone?:string, altPhone?:string, address?:string}, status:'open'|'approved'|'declined',
+ *   filedAt:string, decidedAt:string|null, decidedBy:string|null, reason:string|null}} ContactRequest
+ *   A parent's request to change their own contact details (v10); one open per guardian.
  * @typedef {{id:string, date:string, programId:string, absentStaffId:string|null, coverStaffId:string, note:string, status:'active'|'cancelled', by:string, at:string}} CoverAssignment
  *   Who covers a programme on a day (v9), id `cov-<date>-<programId>`.
  * @typedef {{id:string, ts:string, actorRole:string, actorId:string, entity:string, entityId:string, action:string, summary:string}} AuditRow
@@ -218,6 +224,7 @@ export const COLLECTIONS = [
   'leaveTypes', 'staffLeaveRequests', 'leaveAdjustments', 'medAuthorisations', 'medDoses', 'staffDocuments',
   'enquiries', 'inventoryItems', 'inventoryMovements',
   'incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments',
+  'noticeStaffReceipts', 'contactRequests',
 ];
 /** Collections added by schema v5 (migrate() gives an older document empty lists). */
 export const V5_COLLECTIONS = ['evaluations', 'signatures', 'noticeFiles', 'paymentClaims', 'ptmSlots'];
@@ -229,6 +236,8 @@ export const V7_COLLECTIONS = ['medAuthorisations', 'medDoses', 'staffDocuments'
 export const V8_COLLECTIONS = ['enquiries', 'inventoryItems', 'inventoryMovements'];
 /** Collections added by schema v9 (incidents, permission slips, weekly menu, staff attendance and cover). */
 export const V9_COLLECTIONS = ['incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments'];
+/** Collections added by schema v10 (staff circular receipts, parents' contact-detail requests). */
+export const V10_COLLECTIONS = ['noticeStaffReceipts', 'contactRequests'];
 /** School settings added by schema v5 (null until the principal sets them). */
 export const V5_SCHOOL_KEYS = ['reportFooter', 'directorName', 'privacyContact', 'officeHours', 'upi'];
 

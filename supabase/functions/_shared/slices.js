@@ -14,7 +14,8 @@ const keyOf = (c, r) => (KEY[c] ? KEY[c](r) : r.id);
 // under the attendance period; schema v8 admissions enquiries (fixed rule: closed or idle); schema v9 incident reports
 // and permission-slip answers (attendance period)
 const DELETABLE = new Set(['calendarEvents', 'importRows', 'observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'attendance', 'messages',
-  'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'ptmSlots', 'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies']);
+  'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'ptmSlots', 'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies',
+  'contactRequests']); // schema v10: 90 days after the decision (retention) and at a guardian's erasure
 const stable = x => JSON.stringify(x);
 
 /**

@@ -60,6 +60,7 @@ import * as INC from '../domain/incidents.js';
 import * as SL from '../domain/slips.js';
 import * as MN from '../domain/menu.js';
 import * as SA from '../domain/staff-attendance.js';
+import * as CR from '../domain/contact-requests.js';
 import { isWorkingDay as isWorkingDayISO } from '../domain/calendar.js';
 import { totp, verifyTotp, randomSecret, otpauthUri, secondsLeft } from './totp.js';
 
@@ -253,10 +254,35 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
           return withFiles(d, { ...n, urgent: n.urgent === true, audience, aboutStudentIds: [...about] });
         }).sort(byNewest);
       }
-      if (p.role === 'admin' || p.role === 'accountant') return d.notices.map(n => withStats(d, { ...n, urgent: n.urgent === true })).sort(byNewest);
-      if (p.role === 'teacher') return M.noticesForPrograms(d, p.programIds).map(n => withStats(d, { ...n, urgent: n.urgent === true })).sort(byNewest);
+      // schema v10: scheduled drafts are listed by scheduled(), never here; a staff circular is listed for the principal and,
+      // with their receipt (circular: true), for each staff member it reached
+      const sent = n => !M.isScheduledDraft(n);
+      const mine = () => M.noticesForStaff(d, p.staffId).filter(sent).map(n => withFiles(d, { ...n, urgent: false, circular: true }));
+      if (p.role === 'admin') return d.notices.filter(sent).map(n => withStats(d, { ...n, urgent: n.urgent === true, circular: M.isStaffCircular(n) })).sort(byNewest);
+      if (p.role === 'accountant') return [...d.notices.filter(n => sent(n) && !M.isStaffCircular(n)).map(n => withStats(d, { ...n, urgent: n.urgent === true })), ...mine()].sort(byNewest);
+      if (p.role === 'teacher') return [...M.noticesForPrograms(d, p.programIds).filter(sent).map(n => withStats(d, { ...n, urgent: n.urgent === true })), ...mine()].sort(byNewest);
+      if (p.role === 'driver') return mine().sort(byNewest);
       return [];
     }),
+    /** scheduled() → drafts not yet sent nor cancelled, soonest first: the principal all, a teacher their own (schema v10). */
+    scheduled: op(() => {
+      const p = allow('admin', 'teacher'); const d = db();
+      return d.notices.filter(n => M.isScheduledDraft(n) && !n.cancelledAt && (p.role === 'admin' || n.createdBy === p.staffId))
+        .map(n => withFiles(d, { ...n, circular: M.isStaffCircular(n), authorName: fullName(byId(d.staff, n.createdBy)) }))
+        .sort((a, b) => (a.sendAt < b.sendAt ? -1 : a.sendAt > b.sendAt ? 1 : 0));
+    }),
+    editScheduled: cmd('notices.editScheduled'),
+    cancelScheduled: cmd('notices.cancelScheduled'),
+    /** sendDue() → {count}: the real app's server sends due drafts every 15 minutes (cron-trips); the demo sends them itself. */
+    sendDue: op(() => ({ count: 0 })),
+    /** circularReport(noticeId) → {counts, rows:[{staffId, name, role, readAt, ackAt}]} — who a staff circular reached (principal). */
+    circularReport: op(noticeId => {
+      allow('admin'); const d = db();
+      const n = byId(d.notices, noticeId);
+      if (!n || !M.isStaffCircular(n)) throw new ApiError('NOT_FOUND', 'Staff circular not found');
+      return M.staffCircularReport(d, noticeId);
+    }),
+    circularRoles: op(() => M.CIRCULAR_ROLES),
     /** urgentUnread() → a parent's urgent notices not yet read and not withdrawn, newest first (the list() row shape). */
     urgentUnread: op(() => {
       const p = allow('parent'); const d = db();
@@ -1135,7 +1161,11 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     }),
     /** monthly({month}) → the monthly sheet: the principal with each day; the accountant counts only. */
     monthly: op(({ month } = {}) => {
-      const p = allow('admin', 'accountant'); const sh = SA.monthlySheet(db(), month || today().slice(0, 7), today());
+      const p = allow('admin', 'accountant'); const d = db();
+      // schema v10: the accountant's counts come from the reduced rows only (date and status; in the real app the snapshot
+      // already holds nothing else, staff_attendance_days in 0016), so a note can never reach their screen
+      const src = p.role === 'admin' ? d : { ...d, staffAttendance: (d.staffAttendance || []).map(SA.accountantRow) };
+      const sh = SA.monthlySheet(src, month || today().slice(0, 7), today());
       return p.role === 'admin' ? sh : { ...sh, rows: sh.rows.map(({ days: _d, ...r }) => r) };
     }),
     mark: cmd('staffAttendance.mark'),
@@ -1156,7 +1186,27 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     cancel: cmd('cover.cancel'),
   };
 
-  return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
+  // ---- contact-detail requests (slice 'contacts', schema v10): a parent their own; the principal all (RLS 0016)
+  const filedNewest = (a, b) => (a.filedAt < b.filedAt ? 1 : a.filedAt > b.filedAt ? -1 : 0);
+  const contacts = {
+    /** mine() → {current:{phone, altPhone, address}, requests:[…]} — the signed-in parent's details and requests, newest first. */
+    mine: op(() => {
+      const p = allow('parent'); const d = db(); const g = byId(d.guardians, p.guardianId);
+      return { current: g ? { phone: g.phone || '', altPhone: g.altPhone || '', address: g.address || '' } : null,
+        requests: (d.contactRequests || []).filter(r => r.guardianId === p.guardianId).map(r => CR.contactRequestView(d, r)).sort(filedNewest) };
+    }),
+    /** list({status?}) → every family's requests with what the school has now beside each field — principal. */
+    list: op(({ status } = {}) => {
+      allow('admin'); const d = db();
+      return (d.contactRequests || []).filter(r => !status || r.status === status).map(r => CR.contactRequestView(d, r, { withCurrent: true })).sort(filedNewest);
+    }),
+    openCount: op(() => { allow('admin'); return (db().contactRequests || []).filter(r => r.status === 'open').length; }),
+    request: cmd('contacts.request'),
+    approve: cmd('contacts.approve'),
+    decline: cmd('contacts.decline'),
+  };
+
+  return { contacts, people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
     school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, analytics, admissions, inventory,
     incidents, slips, menu, staffAttendance, cover, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
@@ -1537,6 +1587,12 @@ export function createApi(opts = {}) {
   };
   const discardFileCmd = notices.discardFile;
   Object.assign(notices, {
+    /** sendDue() → {count}: the demo's stand-in for cron-trips — every scheduled notice whose time has come goes out once (on load and on the notices screen). */
+    sendDue: op(() => {
+      const d = db(); const nowMs = clock().getTime();
+      if (!d.notices.some(n => M.isScheduledDraft(n) && !n.cancelledAt && tsToMs(n.sendAt) <= nowMs)) return { count: 0 };
+      return { count: sysCommit('notices.sendDue', []).count };
+    }),
     /** uploadFile(blob, name) → {id, name, mime, bytes, status:'staged', …}: a PDF/JPEG/PNG ≤ 2 MB kept for you until a notice uses it (notices.send / correct attachmentIds). */
     uploadFile: raw(async (blob, name) => {
       const p = me(); db();
@@ -1738,6 +1794,8 @@ export function createApi(opts = {}) {
           if (r.status === 'corrupt' || r.status === 'unsupportedVersion') {
             throw new ApiError('STORAGE_CORRUPT', r.error, { corruptKey: r.corruptKey, status: r.status });
           }
+          // scheduled notices whose time came while the demo was closed go out now (the real app's cron-trips does this)
+          try { await notices.sendDue(); } catch (e) { console.error(e); }
         })();
         readyPromise.catch(() => {});
       }
@@ -1757,7 +1815,7 @@ export function createApi(opts = {}) {
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
-    incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover,
+    incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover, contacts: surface.contacts,
     /** test hook */
     _storage: () => storage,
   };

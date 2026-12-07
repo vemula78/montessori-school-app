@@ -19,13 +19,26 @@ import { appendAudit } from './audit.js';
 import { RETENTION_KEYS } from '../store/schema.js';
 import { LIVE_STATUSES, TERMINAL_STATUSES, RETENTION_REASON } from './photos.js';
 import { enquiriesDue } from './admissions.js';
+import { addDays, tsToMs, dateInZone, IST_OFFSET_MIN } from './dates.js';
+
+/** A parent's contact-detail request (schema v10) is deleted this many days after the principal's decision. */
+export const CONTACT_REQUEST_KEEP_DAYS = 90;
+/** Ids of answered contact-detail requests whose decision is CONTACT_REQUEST_KEEP_DAYS days old on `today` (school date). */
+export function contactRequestsDue(db, today) {
+  return (db.contactRequests || []).filter(r => {
+    if (r.status === 'open' || !r.decidedAt) return false;
+    const ms = tsToMs(r.decidedAt);
+    const d = ms === null ? null : dateInZone(ms, IST_OFFSET_MIN); // the school's date, whatever zone the code runs in
+    return isISODate(d) && compareISO(addDays(d, CONTACT_REQUEST_KEEP_DAYS), today) <= 0;
+  }).map(r => r.id).sort();
+}
 
 export const RETENTION_MAX_MONTHS = 240;
 export const CATEGORIES = { photos: 'photosMonthsAfterLeaving', observations: 'observationsMonthsAfterLeaving', diary: 'diaryMonthsAfterLeaving',
   attendance: 'attendanceMonthsAfterLeaving', messages: 'messagesMonthsAfterLeaving' };
 /** Collections whose rows a retention purge may delete (the server's persist allow-list matches). */
 export const PURGEABLE = ['observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'evaluations', 'attendance', 'messages', 'leaveRequests', 'pickups', 'pickupContacts', 'ptmSlots',
-  'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies'];
+  'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies', 'contactRequests'];
 /** Where each collection added after Phase 3 stands under retention: a category (deleted after a child leaves) or why it is kept. */
 export const RETENTION_COVERAGE = {
   leaveRequests: 'attendance', pickupContacts: 'attendance', pickups: 'attendance',
@@ -43,6 +56,8 @@ export const RETENTION_COVERAGE = {
   menuWeeks: 'kept: the school\'s menus, no personal data',
   staffAttendance: 'kept: staff data, not a child\'s (owner decision pending on a period, as staff documents)',
   coverAssignments: 'kept: staff data, not a child\'s (owner decision pending on a period)',
+  noticeStaffReceipts: 'kept: staff records (who read a staff circular), not under the families\' periods; never in a family\'s export',
+  contactRequests: `fixed rule: deleted ${CONTACT_REQUEST_KEEP_DAYS} days after the principal's decision; deleted at once when the guardian is erased`,
 };
 
 /** 'YYYY-MM-DD' + n months, the day clamped to the month's end (31-Jan + 1 → 28/29-Feb). */
@@ -113,7 +128,9 @@ export function retentionPlan(db, today) {
     categories[cat] = { months, students, expire, deletes, due: expire.length + Object.values(deletes).reduce((s, l) => s + l.length, 0) };
   }
   const enq = enquiriesDue(db, today, addMonths);
-  return { asOf: today, leftWithoutDate, categories, enquiries: { deletes: enq.length ? { enquiries: enq } : {}, due: enq.length } };
+  const ctr = contactRequestsDue(db, today);
+  return { asOf: today, leftWithoutDate, categories, enquiries: { deletes: enq.length ? { enquiries: enq } : {}, due: enq.length },
+    contactRequests: { deletes: ctr.length ? { contactRequests: ctr } : {}, due: ctr.length } };
 }
 
 const rowKey = (c, x) => (c === 'attendance' ? `${x.date}|${x.studentId}` : x.id);
@@ -126,7 +143,7 @@ export function purgeRetention(db, request = {}, ctx) {
   const plan = retentionPlan(db, ctx.today);
   const dueExpire = new Set(Object.values(plan.categories).flatMap(c => c.expire));
   const dueDelete = {};
-  for (const c of [...Object.values(plan.categories), plan.enquiries]) for (const [col, keys] of Object.entries(c.deletes)) for (const k of keys) (dueDelete[col] ||= new Set()).add(k);
+  for (const c of [...Object.values(plan.categories), plan.enquiries, plan.contactRequests]) for (const [col, keys] of Object.entries(c.deletes)) for (const k of keys) (dueDelete[col] ||= new Set()).add(k);
   const reqExpire = [...new Set(Array.isArray(request.expire) ? request.expire : [])];
   const reqDeletes = request.deletes && typeof request.deletes === 'object' ? request.deletes : {};
   for (const col of Object.keys(reqDeletes)) if (!PURGEABLE.includes(col)) fail('NOT_ALLOWED', `Retention never deletes ${col}`);

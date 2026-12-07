@@ -358,6 +358,40 @@ One migration (`0015_incidents_slips_menu_staff_attendance.sql`, **not yet appli
   `tests/w5-staff-attendance.test.mjs`, pgTAP `p5_*` in `supabase/tests/rls.test.sql`, seven permission-matrix read rows
   and nine action rows, `tests-supabase/w5.test.mjs`.
 
+### Phase 6B: scheduled notices, staff circulars, contact-detail requests (schema v10, migration 0016)
+
+One migration (`0016_scheduled_notices_circulars_contact_requests.sql`, **not yet applied to the cloud**), demo storage
+key `montessori.db.v11`. The privacy notice stays **v5** (one sentence added about contact-detail requests; nobody is
+asked to accept it again).
+
+- **The accountant no longer reads staff attendance notes** (security fix of 0015). A trigger keeps
+  `staff_attendance_days` (id, staff, date, status; no note, no history) in step with `staff_attendance`; the accountant
+  reads that table and no `staff_attendance` row, and `my_snapshot` gives the accountant `staffAttendance` rows of
+  `{id, staffId, date, status}` only. The demo does the same (`accountantRow`), so the monthly counts are the same in both
+  modes.
+- **Scheduled notices** (`sendAt`, an IST date and quarter hour in the future; "Send later" on Notices). The principal any
+  audience, a teacher their own programmes; an urgent notice is never scheduled. A draft has no receipts, is shown under
+  "Scheduled" (Edit, Cancel) to its author and the principals only, and RLS hides it, its title and its children from
+  everyone else (`notice_students.draft_author`, kept by triggers, avoids a recursive policy). `cron-trips` (every 15
+  minutes) now runs the step `noticesDue` = command `notices.sendDue` (system only): every due draft is sent once
+  (receipts, `sentAt`, `createdAt` = the send time, `draftedAt` kept, an audit row) and pushed like a normal send; a
+  rerun finds nothing. The demo runs it on load and when Notices opens. A cancelled draft is kept, marked cancelled.
+- **Staff circulars** (audience `{scope:'staff', roles?}`; no roles = every active staff member but the sender). The
+  principal only; never urgent; schedulable. Receipts per staff member in `notice_staff_receipts`
+  (`nsr-<noticeId>-<staffId>`); staff read and acknowledge on Notices (now open to the accountant and drivers); the
+  principal sees who has read. No family receipt and no push; parents never see one (RLS and domain). Kept like staff
+  records: not in a family export, not under family retention, persist refuses deleting the receipts.
+- **Contact-detail requests** (`src/domain/contact-requests.js`, slice `contacts`, collection `contactRequests`; screen
+  `#/contact-details`). A parent asks to change their own phone, alternate phone or postal address (never the sign-in
+  email, never a child's details), one open request at a time; the principal approves (the change goes through
+  `people.updateGuardian`'s checks and audit, `cleanGuardianPatch`) or declines with a reason the parent reads. Audit
+  rows carry field names, never values (entity `contactRequest`, principal-only). RLS: the parent their own, the
+  principal all, nobody else. Deleted by `cron-daily` 90 days after the decision (`contactRequestsDue`, counted), in
+  the family export, deleted on guardian erasure (which also blanks `altPhone` and `address`).
+- Tests: `tests/w6-notices-schedule.test.mjs`, `tests/w6-circulars.test.mjs`, `tests/w6-contact-requests.test.mjs`,
+  `tests/w6-staff-att-accountant.test.mjs`, pgTAP `p6_*` in `supabase/tests/rls.test.sql`, five permission-matrix read
+  rows and four action rows, `tests-supabase/w6.test.mjs`.
+
 
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on

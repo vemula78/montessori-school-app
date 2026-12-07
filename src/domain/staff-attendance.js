@@ -4,7 +4,9 @@
 // time), and the principal can correct it (the earlier mark is kept in `history`). An approved staff leave (slice hr)
 // shows as "on leave" when nothing is marked, and the day cannot be marked present/half day/late without a correction
 // note. staffAttendance ids are `sat-<date>-<staffId>`.
-// Monthly sheet: counts per staff member (the accountant reads the counts, the principal everything; printable).
+// Monthly sheet: counts per staff member (the accountant reads the counts, the principal everything; printable). Since
+// schema v10 the accountant's copy of the rows is accountantRow: date and status only (no note, time, history or who marked;
+// in SQL the trigger-kept staff_attendance_days, 0016), and the monthly counts are computed from those.
 // Cover: when a teacher is on approved leave or absent, the principal names a cover teacher per programme per day
 // (coverAssignments, ids `cov-<date>-<programId>`). The assignment is recorded and shown on the principal's and the
 // covering teacher's home. It does NOT give the covering teacher that programme's register or diary: every RLS policy
@@ -23,6 +25,8 @@ export const NOTE_MAX = 200;
 export const statusLabel = key => STAFF_STATUSES.find(s => s.key === key)?.label ?? key;
 export const attendanceId = (date, staffId) => `sat-${date}-${staffId}`;
 export const coverId = (date, programId) => `cov-${date}-${programId}`;
+/** The accountant's view of a staff attendance row (schema v10): no note, time, history or who marked it. */
+export const accountantRow = r => ({ id: r.id, staffId: r.staffId, date: r.date, status: r.status });
 const note = v => {
   const t = String(v ?? '').trim().replace(/\s+/g, ' ');
   if (t.length > NOTE_MAX) fail('VALIDATION', `The note must be at most ${NOTE_MAX} characters`);

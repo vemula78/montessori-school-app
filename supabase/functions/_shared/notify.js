@@ -122,9 +122,13 @@ export function pushMessages(name, before, after, result) {
       payload: { title: result.injury !== 'none' ? 'Your child was hurt at school' : 'Incident report', body: `A report about ${s ? s.firstName : 'your child'} is ready to read`, url: '#/incidents', tag: `incident-${result.id}` } });
   }
   // an urgent notice (batch 2) is always important, so it is always pushed, with "Urgent" in the title
-  if ((name === 'notices.send' || name === 'transport.runningLate') && result && result.important) {
-    const rs = after.noticeReceipts.filter(r => r.noticeId === result.id);
-    out.push({ guardianIds: [...new Set(rs.map(r => r.guardianId))], studentIds: [...new Set(rs.flatMap(r => r.studentIds || []))], purposes: ['push'], payload: { title: result.urgent ? 'Urgent notice' : 'Important notice', body: result.title, url: `#/notices/${result.id}`, tag: `notice-${result.id}` } });
+  // schema v10: a scheduled notice is pushed when notices.sendDue sends it (cron-trips), exactly as a normal send; a draft
+  // has no receipts, so scheduling it pushes nothing. A staff circular has no family receipts: no family push.
+  const important = (name === 'notices.send' || name === 'transport.runningLate') && result && result.important ? [result]
+    : name === 'notices.sendDue' && result && Array.isArray(result.sent) ? result.sent.filter(n => n.important) : [];
+  for (const n of important) {
+    const rs = after.noticeReceipts.filter(r => r.noticeId === n.id);
+    out.push({ guardianIds: [...new Set(rs.map(r => r.guardianId))], studentIds: [...new Set(rs.flatMap(r => r.studentIds || []))], purposes: ['push'], payload: { title: n.urgent ? 'Urgent notice' : 'Important notice', body: n.title, url: `#/notices/${n.id}`, tag: `notice-${n.id}` } });
   }
   return out.filter(m => m.guardianIds.length);
 }
