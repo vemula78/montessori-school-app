@@ -1,20 +1,21 @@
-// Privacy notice (version v3): the text a parent agrees to, the purposes, and a stable hash of that text.
+// Privacy notice (version v4): the text a parent agrees to, the purposes, and a stable hash of that text.
 // The hash is stored with each consent so it can later be shown exactly which wording was accepted; it covers the text as
 // rendered, including the school's privacy contact (school.privacyContact, set by the principal; never invented here: when
 // it is not set the notice names the school office and the email from the report footer).
 // The wording below is a working draft (v3 adds wave 2: absences and pick-up, allergies and medical alerts, progress
 // reports and signatures, UPI payment reports, meeting bookings, notice files, office conversations, the service
-// providers and the sign-in log): the school's legal adviser must review it, and the retention periods, before real
+// providers and the sign-in log; v4, batch 2: medicines a parent authorises at school and the doses staff record; staff
+// documents are staff data and not part of the families' notice): the school's legal adviser must review it, and the retention periods, before real
 // families are onboarded - see docs/GO-LIVE.md.
 import { esc, pageHead } from './components.js';
 
-export const PRIVACY_VERSION = 'v3';
+export const PRIVACY_VERSION = 'v4';
 
 export const PURPOSES = [
   {
     key: 'app_account', required: true,
     title: 'My account and my children’s school records',
-    detail: 'The school keeps your name, phone and email, your child’s name, date of birth, programme, attendance, daily diary, allergies and medical alerts, absences you report, the people you allow to collect your child and who collected them, the teacher’s observations of your child’s work (shared with you only when the teacher chooses), termly and annual progress reports, fees, receipts and UPI payments you report, meeting bookings, notices sent to you, and your messages with the school. You need this to use the app at all.',
+    detail: 'The school keeps your name, phone and email, your child’s name, date of birth, programme, attendance, daily diary, allergies and medical alerts, medicines you authorise the school to give and the doses given, absences you report, the people you allow to collect your child and who collected them, the teacher’s observations of your child’s work (shared with you only when the teacher chooses), termly and annual progress reports, fees, receipts and UPI payments you report, meeting bookings, notices sent to you, and your messages with the school. You need this to use the app at all.',
   },
   {
     key: 'push', required: false,
@@ -48,6 +49,7 @@ export const SECTIONS = [
   { h: 'What we collect, and why', p: [
     'We collect only what the school needs to run your child’s education, care and fees: names, dates of birth, programme and level, attendance, diary notes written by teachers (meals, sleep, toileting, things to send), fee invoices and receipts, messages, and the contact details you gave us.',
     'Health: allergies, medical alerts and health notes, entered by the school or by you. They are visible to the principal, the child’s teachers and the child’s own parents only - never to drivers or fee staff - so that staff can keep your child safe at meals and in class.',
+    'Medicines: if you authorise the school to give your child a medicine, we keep what you entered (the medicine, dose, how it is given, the times or when it is needed, the dates and where it is stored) and a record of every dose the staff give or could not give, with the time, who gave it and any witness. This is seen by the principal, your child’s teachers and your child’s own parents only - never by drivers or fee staff. Only you can authorise or stop a medicine.',
     'Care: absences you report in advance (the reason you give is seen by the school staff; for a bus child the driver sees only the dates), the people you allow to collect your child (name, relation and phone; seen by the principal, the child’s teachers and, for a bus child, the driver), and who collected your child or received them from the bus.',
     'Progress reports: the annual progress report rates your child’s work against the school’s form, with attendance and the teacher’s remarks; it is shown to you once the principal publishes it, with the signatures of the class teachers, the principal and the director printed on it.',
     'Payments and meetings: if you pay fees by UPI from your own bank app and report it in the app, we keep the amount, the bank reference and the date until the office confirms or rejects it; meeting slots you book are kept with your child’s records.',
@@ -72,7 +74,7 @@ export const SECTIONS = [
     'Data is stored on cloud servers in India (Mumbai); sign-in emails pass through Google’s mail servers, which may be outside India.',
     'DRAFT: the retention periods below are a proposed schedule, pending the school’s decision and a legal review. A period the school has not set yet is not enforced: nothing in that category is deleted automatically (only bus positions are deleted automatically today). Do not rely on a period until the school confirms it.',
     'Photos are the exception: once the school sets the photo period, the app deletes a child’s photos that many months after the child leaves, and always deletes them if photo consent is turned off.',
-    'Proposed: fee records, including UPI payments you reported, are kept for 8 years because the law requires it. Observations, messages, diary notes, progress reports, attendance, reported absences, pick-up records and meeting bookings are kept for 1 year after your child leaves the school. Photos are proposed to be kept for a shorter period than the other records; the school sets that number. Bus positions are deleted after 30 days. The times of each sign-in to the app are kept for 90 days for security and are seen by the principal only. An audit log of who changed what is kept for the life of the system.',
+    'Proposed: fee records, including UPI payments you reported, are kept for 8 years because the law requires it. Observations, messages, diary notes, progress reports, attendance, reported absences, pick-up records, meeting bookings, and medicines authorised with their dose records are kept for 1 year after your child leaves the school. Photos are proposed to be kept for a shorter period than the other records; the school sets that number. Bus positions are deleted after 30 days. The times of each sign-in to the app are kept for 90 days for security and are seen by the principal only. An audit log of who changed what is kept for the life of the system.',
   ] },
   { h: 'Your rights', p: [
     'You may see and download your information (Settings > Download my data), ask the school to correct it, and withdraw any optional consent at any time. Withdrawing the account consent closes your access; fee records the law requires the school to keep are retained, with your personal details erased on request.',

@@ -79,3 +79,21 @@ test('staff documents: the command refuses more than 4 characters of a reference
   const d = execute('staffDocs.save', db, [{ staffId: 'stf-driver-2', type: 'drivingLicence', refLast4: '1234', expiresOn: addDays(TODAY, 10) }], ctx('admin', 'stf-principal'), p);
   assert.equal(d.refLast4, '1234');
 });
+
+test('privacy notice v4: the four changes agree (UI, registry, 0013 defines app.consent_version() and refreshes every photo flag); the notice covers medicines, not staff documents', async () => {
+  const { readFileSync } = await import('node:fs');
+  const Priv = await import('../src/ui/privacy.js');
+  const { CONSENT_VERSION } = await import('../src/domain/commands.js');
+  assert.equal(Priv.PRIVACY_VERSION, 'v4');
+  assert.equal(CONSENT_VERSION, 'v4');
+  const mig = readFileSync(new URL('../supabase/migrations/0013_medication_staff_documents.sql', import.meta.url), 'utf8');
+  assert.match(mig, /function app\.consent_version\(\)[^$]*\$\$ select 'v4'::text \$\$/);
+  assert.match(mig, /select app\.refresh_photo_consent\(array\(select id from public\.students\)\);/);
+  assert.match(mig, /entity is distinct from 'staffDocument' and entity is distinct from 'medication'/);
+  assert.match(mig, /entity is distinct from 'appUser' and entity is distinct from 'staffLeave' and entity is distinct from 'leaveAdjustment'/, '0012\'s exclusions kept');
+  const text = Priv.noticeText(null);
+  assert.match(text, /Medicines: if you authorise the school to give your child a medicine/);
+  assert.match(text, /never by drivers or fee staff/);
+  assert.match(text, /medicines authorised with their dose records are kept for 1 year/);
+  assert.doesNotMatch(text, /staff document|driving licence|police verification/i);
+});

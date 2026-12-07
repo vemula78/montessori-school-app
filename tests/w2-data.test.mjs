@@ -643,8 +643,8 @@ test('#88 PTM slots: published by the programme\'s teacher; one slot per child a
 test('#94 privacy notice v3: the four version changes agree; the text covers wave 2, the providers and the sign-in log; the contact is the principal\'s setting, never invented', async () => {
   const Priv = await import('../src/ui/privacy.js');
   const { CONSENT_VERSION } = await import('../src/domain/commands.js');
-  assert.equal(Priv.PRIVACY_VERSION, 'v3');
-  assert.equal(CONSENT_VERSION, 'v3');
+  assert.equal(Priv.PRIVACY_VERSION, 'v4', 'v4 followed (batch 2, migration 0013; tests/w3-data.test.mjs)');
+  assert.equal(CONSENT_VERSION, 'v4');
   const mig = readFileSync(new URL('../supabase/migrations/0011_wave2.sql', import.meta.url), 'utf8');
   assert.match(mig, /function app\.consent_version\(\)[^$]*\$\$ select 'v3'::text \$\$/);
   assert.match(mig, /select app\.refresh_photo_consent\(array\(select id from public\.students\)\);/, 'every photo-consent flag recomputed');
