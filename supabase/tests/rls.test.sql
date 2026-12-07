@@ -17,11 +17,11 @@
 -- retention deletes evaluations), the evalAttendance hint of load_slice, the v5 snapshot.
 -- Migration 0011 (wave 2) from "wave 2" below: health alerts kept out of the student document, the driver's absence dates and
 -- pick-up people, teachers' trips without positions, a closed staff record closing the sign-in, the multi-row load hints.
--- Migrations 0012–0015 (staff leave, batch 2, Phase 4, Phase 5) each have their own section near the end.
+-- Migrations 0012–0016 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B) each have their own section near the end.
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(418);
+select plan(465);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -929,6 +929,75 @@ reset role;
 select throws_ok($$select public.persist('pgtap-p5x', 0, '{"deletes":{"staffAttendance":["sat-none"]}}'::jsonb)$$, null, null, 'p5_persist_refuses_deleting_staff_attendance');
 select lives_ok($$select public.persist('pgtap-p5', 1, '{"deletes":{"slipReplies":["slr-slp-t-1-stu-03"],"incidents":["inc-t-1"]}}'::jsonb)$$, 'p5_retention_may_delete_incidents_and_answers');
 select is((select count(*)::int from public.incidents where id = 'inc-t-1') + (select count(*)::int from public.slip_replies where id = 'slr-slp-t-1-stu-03'), 0, 'p5_incident_and_answer_deleted');
+
+-- ---------------------------------------------------------------- Phase 6B (0016, schema v10): accountant attendance days, scheduled notices, staff circulars, contact requests
+-- Seed: one staff circular from the principal to every other active staff member (7 staff receipts; teacher-pa read and
+-- acknowledged it); one school-wide notice the principal scheduled two days ahead (a draft: no receipts); one open
+-- contact-details request (grd-05). Added here: a draft to stu-04 written by the Toddler teacher, and an open request of grd-02.
+reset role;
+select is((select count(*)::int from public.staff_attendance_days), (select count(*)::int from public.staff_attendance), 'p6_attendance_days_mirror_every_attendance_row');
+select is((select array_agg(column_name::text order by column_name::text) from information_schema.columns where table_schema = 'public' and table_name = 'staff_attendance_days'),
+  array['date', 'doc', 'id', 'staff_id', 'status'], 'p6_attendance_days_carry_no_note_or_correction');
+select ok(not exists (select 1 from public.staff_attendance_days, jsonb_object_keys(doc) k where k not in ('id', 'staffId', 'date', 'status')), 'p6_attendance_days_doc_is_date_and_status_only');
+select set_config('tests.p6_days', (select string_agg(staff_id || ':' || date || ':' || status, ',' order by id) from public.staff_attendance), true);
+select is((select count(*)::int from public.notice_staff_receipts), 7, 'p6_seed_circular_reached_seven_staff');
+select is((select count(*)::int from public.notices where doc->>'sendAt' is not null and doc->>'sentAt' is null), 1, 'p6_seed_has_one_draft');
+select is((select count(*)::int from public.notice_receipts r join public.notices n on n.id = r.notice_id where n.doc->>'sentAt' is null and n.doc->>'sendAt' is not null), 0, 'p6_a_draft_has_no_family_receipt');
+select is((select count(*)::int from public.notice_receipts r join public.notices n on n.id = r.notice_id where n.doc->'audience'->>'scope' = 'staff'), 0, 'p6_a_circular_has_no_family_receipt');
+select throws_ok($$insert into public.notice_staff_receipts (id, doc) values ('nsr-x', jsonb_build_object('id', 'nsr-x', 'noticeId', (select id from public.notices limit 1), 'staffId', 'stf-driver-1'))$$, '23514', null, 'p6_staff_receipt_id_names_notice_and_staff');
+select throws_ok($$insert into public.contact_requests (id, doc) values ('ctr-t-x', '{"id":"ctr-t-x","guardianId":"grd-02","status":"open","changes":{"email":"x@example.com"}}')$$, '23514', null, 'p6_contact_request_changes_only_phone_alt_phone_address');
+select throws_ok($$insert into public.contact_requests (id, doc) values ('ctr-t-y', '{"id":"ctr-t-y","guardianId":"grd-02","status":"pending","changes":{}}')$$, '23514', null, 'p6_contact_request_status_is_checked');
+select lives_ok($$select public.persist('pgtap-p6', 0, '{"upserts":{
+  "notices":[{"id":"ntc-t-draft","title":"Fake test draft","body":"x","audience":{"scope":"students","studentIds":["stu-04"]},"requiresAck":false,"important":false,"createdBy":"stf-teacher-toddler","createdAt":"2026-10-01T03:00:00.000Z","sendAt":"2099-01-05T03:30:00.000Z","sentAt":null,"cancelledAt":null,"cancelledBy":null}],
+  "contactRequests":[{"id":"ctr-t-1","guardianId":"grd-02","changes":{"altPhone":"+91-90000-00399"},"status":"open","filedAt":"2026-10-01T05:00:00.000Z","decidedAt":null,"decidedBy":null,"reason":null}]}}'::jsonb)$$, 'p6_persist_writes_a_draft_and_a_request');
+select is((select draft_author from public.notice_students where notice_id = 'ntc-t-draft'), 'stf-teacher-toddler', 'p6_draft_rows_of_notice_students_carry_the_author');
+select throws_ok($$insert into public.contact_requests (id, doc) values ('ctr-t-2', '{"id":"ctr-t-2","guardianId":"grd-02","status":"open","changes":{"phone":"+91-90000-00398"}}')$$, '23505', null, 'p6_one_open_request_per_guardian');
+select ok((select command from cron.job where jobname = 'cron-trips') like '%"noticesDue"%', 'p6_cron_trips_sends_due_notices');
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select is((select count(*)::int from public.notices where doc->>'sendAt' is not null and doc->>'sentAt' is null), 2, 'p6_principal_reads_every_draft');
+select is((select count(*)::int from public.notice_students where notice_id = 'ntc-t-draft'), 1, 'p6_principal_reads_a_drafts_children');
+select is((select count(*)::int from public.notice_staff_receipts), 7, 'p6_principal_reads_every_staff_receipt');
+select is((select count(*)::int from public.contact_requests), 2, 'p6_principal_reads_every_contact_request');
+select is((select count(*)::int from public.staff_attendance_days), 25, 'p6_principal_reads_attendance_days');
+select is(jsonb_array_length(public.my_snapshot()->'contactRequests') || '/' || jsonb_array_length(public.my_snapshot()->'noticeStaffReceipts'), '2/7', 'p6_principal_snapshot_has_requests_and_staff_receipts');
+select ok(exists (select 1 from jsonb_array_elements(public.my_snapshot()->'staffAttendance') e where e ? 'note'), 'p6_principal_snapshot_keeps_attendance_notes');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000002'); -- teacher-pa (not the author of either draft)
+select is((select count(*)::int from public.notices where doc->>'sendAt' is not null and doc->>'sentAt' is null), 0, 'p6_teacher_reads_no_draft_of_another');
+select is((select count(*)::int from public.notice_students where notice_id = 'ntc-t-draft'), 0, 'p6_teacher_reads_no_drafts_children');
+select is((select count(*)::int from public.notices where doc->'audience'->>'scope' = 'staff'), 1, 'p6_teacher_reads_the_circular_sent_to_them');
+select is((select count(*)::int from public.notice_staff_receipts), 1, 'p6_teacher_reads_only_own_staff_receipt');
+select is((select count(*)::int from public.staff_attendance_days) + (select count(*)::int from public.contact_requests), 0, 'p6_teacher_reads_no_attendance_days_or_contact_request');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
+select is((select count(*)::int from public.staff_attendance), 0, 'p6_accountant_reads_no_attendance_row');
+select is((select string_agg(staff_id || ':' || date || ':' || status, ',' order by id) from public.staff_attendance_days), current_setting('tests.p6_days'), 'p6_accountant_days_match_the_principals_rows');
+select is(jsonb_array_length(public.my_snapshot()->'staffAttendance'), 25, 'p6_accountant_snapshot_has_every_day');
+select ok(not exists (select 1 from jsonb_array_elements(public.my_snapshot()->'staffAttendance') e, jsonb_object_keys(e) k where k not in ('id', 'staffId', 'date', 'status')), 'p6_accountant_snapshot_has_no_note_or_correction');
+select is((select count(*)::int from public.notices where doc->>'sendAt' is not null and doc->>'sentAt' is null), 0, 'p6_accountant_reads_no_draft');
+select is((select count(*)::int from public.notices where doc->'audience'->>'scope' = 'staff') || '/' || (select count(*)::int from public.notice_staff_receipts), '1/1', 'p6_accountant_reads_own_circular_and_receipt');
+select is((select count(*)::int from public.contact_requests), 0, 'p6_accountant_reads_no_contact_request');
+select is((select count(*)::int from public.audit_log where entity in ('scheduledNotice', 'contactRequest')), 0, 'p6_accountant_reads_no_draft_or_request_audit');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000004'); -- driver-1
+select is((select count(*)::int from public.notices), 1, 'p6_driver_reads_only_their_circular');
+select is((select array_agg(staff_id) from public.notice_staff_receipts), array['stf-driver-1'], 'p6_driver_reads_only_own_staff_receipt');
+select is((select count(*)::int from public.staff_attendance_days) + (select count(*)::int from public.contact_requests), 0, 'p6_driver_reads_no_attendance_days_or_contact_request');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000006'); -- parent grd-02 (stu-04 is the draft's child)
+select is((select count(*)::int from public.notices where doc->'audience'->>'scope' = 'staff') + (select count(*)::int from public.notice_staff_receipts), 0, 'p6_parent_reads_no_circular_or_staff_receipt');
+select is((select count(*)::int from public.notices where doc->>'sendAt' is not null and doc->>'sentAt' is null) + (select count(*)::int from public.notice_students where notice_id = 'ntc-t-draft'), 0, 'p6_parent_reads_no_draft_about_their_child');
+select is((select array_agg(id) from public.contact_requests), array['ctr-t-1'], 'p6_parent_reads_only_own_contact_request');
+select is(jsonb_array_length(public.my_snapshot()->'contactRequests') || '/' || coalesce(jsonb_array_length(public.my_snapshot()->'noticeStaffReceipts'), 0), '1/0', 'p6_parent_snapshot_has_own_request_and_no_staff_receipt');
+select ok(not exists (select 1 from jsonb_array_elements(public.my_snapshot()->'notices') e where e->'audience'->>'scope' = 'staff' or (e ? 'sendAt' and e->>'sentAt' is null)), 'p6_parent_snapshot_has_no_circular_or_draft');
+select throws_ok($$insert into public.contact_requests (id, doc) values ('ctr-x', '{}')$$, '42501', null, 'p6_signed_in_user_cannot_write_a_request');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-0000000000aa'); -- parent on route 2 (grd-05's request is not theirs)
+select is((select count(*)::int from public.contact_requests where guardian_id <> coalesce(app.my_guardian_id(), '')), 0, 'p6_other_parent_reads_no_other_familys_request');
+reset role;
+select throws_ok($$select public.persist('pgtap-p6x', 0, jsonb_build_object('deletes', jsonb_build_object('noticeStaffReceipts', jsonb_build_array((select id from public.notice_staff_receipts limit 1)))))$$, null, null, 'p6_persist_refuses_deleting_staff_receipts');
+select lives_ok($$select public.persist('pgtap-p6', 1, '{"deletes":{"contactRequests":["ctr-t-1"]}}'::jsonb)$$, 'p6_retention_may_delete_contact_requests');
+select is((select count(*)::int from public.contact_requests where id = 'ctr-t-1'), 0, 'p6_contact_request_deleted');
 
 select * from finish();
 rollback;
