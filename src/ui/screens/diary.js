@@ -117,13 +117,31 @@ function wireLastWork(ctx, date, programId, go) {
   });
 }
 
+// Phase 5: a meal entry starts with that day's menu item in its note (the teacher can change it); a snack before noon is
+// the morning one, after noon the afternoon one
+async function menuNames(ctx, date, programId) {
+  try {
+    const [lunch, morning, afternoon] = await Promise.all(['lunch', 'morning', 'afternoon'].map((meal) => ctx.api.menu.item({ date, programId, meal })));
+    return { lunch, snack: nowHHMM() >= '12:00' ? afternoon : morning };
+  } catch { return {}; }
+}
+function wireMenuNote(d, names) {
+  const meal = d.querySelector('#d-fields [name="meal"]'), note = d.querySelector('#d-fields [name="note"]');
+  if (!meal || !note) return;
+  let auto = names[meal.value] || '';
+  if (!note.value) note.value = auto;
+  meal.addEventListener('change', () => { if (note.value === auto) { auto = names[meal.value] || ''; note.value = auto; } });
+}
+
 async function addEntry(ctx, student, date, toddler) {
+  const names = await menuNames(ctx, date, student.programId);
   return formModal({
     title: `Add diary entry - ${student.firstName}`, submitLabel: 'Save entry',
     fieldsHtml: `<label class="field"><span class="lbl">Type</span><select name="type" id="d-type">${options(addTypes(toddler), 'meal')}</select></label><div id="d-fields">${typeFields('meal')}</div>`,
     onOpen: (d) => {
       const sel = d.querySelector('#d-type');
-      sel.addEventListener('change', () => { d.querySelector('#d-fields').innerHTML = typeFields(sel.value); });
+      sel.addEventListener('change', () => { d.querySelector('#d-fields').innerHTML = typeFields(sel.value); wireMenuNote(d, names); });
+      wireMenuNote(d, names);
     },
     onSubmit: async (v) => {
       await ctx.api.diary.add({ studentId: student.id, date, type: v.type, data: buildData(v.type, v) });
@@ -174,6 +192,7 @@ async function addForClass(ctx, programId, students, date, toddler) {
   // for a meal, a child who ate differently keeps the tick and gets their own amount in the same save
   const ateOne = (s) => `<span data-ate-one><select name="ate-${esc(s.id)}" style="width:auto" aria-label="How much ${esc(s.firstName)} ate">${options(Object.entries(ATE).map(([value, label]) => ({ value, label })), '', { blank: 'As above' })}</select></span>`;
   const kids = students.map((s) => `<div class="row between"><label class="check sm"><input type="checkbox" name="studentIds" value="${esc(s.id)}"${away.has(s.id) ? '' : ' checked'}> ${esc(fullName(s))}${away.has(s.id) ? ` <small class="muted">(${AWAY[away.get(s.id)]})</small>` : ''}</label>${ateOne(s)}</div>`).join('');
+  const names = await menuNames(ctx, date, programId);
   return formModal({
     title: 'Diary entry for the whole class', submitLabel: 'Save for ticked children',
     fieldsHtml: `<label class="field"><span class="lbl">Type</span><select name="type" id="d-type">${options(addTypes(toddler), 'meal')}</select></label><div id="d-fields">${typeFields('meal')}</div>
@@ -184,7 +203,9 @@ async function addForClass(ctx, programId, students, date, toddler) {
       sel.addEventListener('change', () => {
         d.querySelector('#d-fields').innerHTML = typeFields(sel.value, sel.value === 'sleep' ? nap : {});
         d.querySelectorAll('[data-ate-one]').forEach((x) => { x.hidden = sel.value !== 'meal'; });
+        wireMenuNote(d, names);
       });
+      wireMenuNote(d, names);
     },
     onSubmit: async (v) => {
       const studentIds = [].concat(v.studentIds || []);

@@ -302,6 +302,63 @@ come from families who are not yet in the app, and they are told what is kept by
 - Tests: `tests/w4-admissions.test.mjs`, `tests/w4-inventory.test.mjs`, `tests/w4-please-send.test.mjs`, pgTAP `p4_*`
   in `supabase/tests/rls.test.sql`, three permission-matrix read rows and four action rows, `tests-supabase/w4.test.mjs`.
 
+### Phase 5: incidents, permission slips, weekly menu, staff attendance and cover (schema v9, migration 0015)
+
+One migration (`0015_incidents_slips_menu_staff_attendance.sql`, **not yet applied to the cloud**), privacy notice
+**v5** (every parent accepts it again before their children's data shows), demo storage key `montessori.db.v10`.
+
+- **Incident and accident reports** (`src/domain/incidents.js`, slice `incidents`, collection `incidents`). A teacher (a
+  child of their programmes) or the principal records: accident or incident, the child, date and time (never in the
+  future), where, what happened, injury (none, graze, bump, bite, other), first aid and who gave it, staff witnesses (at
+  most 5), whether a parent was phoned and when, a follow-up note. The form warns, above the text box, to write only about
+  this child and never name another child. The principal reviews (adds the follow-up). Parents read a report once it is
+  shared: at once (with a push) when there is an injury, otherwise when the principal reviews it (a push then). A parent
+  of the child acknowledges it once, with an optional comment. The principal's home shows reports not yet reviewed and
+  shared reports unacknowledged after 24 hours. Screen `#/incidents`. RLS: the principal all, a teacher their programmes'
+  children (shared or not), a parent their own children's shared reports, the accountant and drivers nothing. Audit
+  entity `incident` (ids only, never the narrative) is the principal's. Retention: the attendance period (deleted with
+  the child's attendance after they leave). In the family export (shared reports). Guardian erasure blanks the
+  acknowledgement comment and keeps the report (a welfare record of the child).
+- **Permission slips and RSVP** (`src/domain/slips.js`, slice `slips`, collections `slips`, `slipReplies`). The principal
+  (the whole school or programmes) or a teacher (their own programmes only) asks: title, details, an optional event date
+  and calendar event, the kind (permission: Yes/No per child; RSVP: how many will attend, 0 to 10, and a note) and a
+  reply-by date. A parent answers per child the request goes to and may change the answer until the reply-by date
+  (inclusive); one answer per child (`slr-<slipId>-<studentId>`), the latest wins. Staff read a per-child table (yes /
+  no / no reply, counts that add up), with the family's phone numbers as `tel:` links for no reply (no messaging-app
+  links), and print it. The principal or the teacher who asked closes it. Parents' home shows requests awaiting their
+  answer. Screen `#/slips`. RLS: the principal all; a teacher whole-school requests, their programmes' requests and their
+  children's answers; a parent the requests that go to their children and their own children's answers; the accountant
+  and drivers nothing. Retention: answers follow the attendance period; requests are kept (no child data). Answers are in
+  the family export; guardian erasure blanks the answer notes.
+- **Weekly menu** (`src/domain/menu.js`, slice `menu`, collection `menuWeeks`). The principal sets Monday to Saturday
+  (morning snack, lunch, afternoon snack) for the whole school or one programme (a programme's own week replaces the
+  school's for it), with allergen tags per item (milk, egg, nuts, gluten, soy, other). Parents see this week and next for
+  their children's programmes on `#/menu`, and "Today's lunch" on home. The diary's meal entry starts with that day's
+  menu item (the teacher can change it). Teachers and the principal see an allergy check: a **plain keyword match** of
+  each child's allergy text against the day's allergen tags (for example "peanut" or "tree nut" against nuts). It is a
+  prompt, not a safety check: it misses anything spelled differently and "other" matches nothing. RLS: staff except
+  drivers, and parents. Kept under retention (no personal data).
+- **Staff attendance and cover** (`src/domain/staff-attendance.js`, slice `staffAttendance`, collections
+  `staffAttendance`, `coverAssignments`). Statuses present, half day, late (with the time) and absent; approved leave
+  shows as on leave, and marking such a day present/half day/late needs a correction note. The principal marks or
+  corrects any working day up to today (the earlier mark is kept in the row's history); every staff member checks
+  themselves in for today (present, or late with the time), never over the principal's mark or on approved leave.
+  Monthly sheet per staff member (the counts add up to the working days so far): the principal sees each day, the
+  accountant counts only, both print it. Cover: the principal assigns a covering teacher per programme per day (not one
+  who is away); the principal's home shows programmes without cover today, the covering and the absent teacher's homes
+  show the cover. **Cover gives no access**: every policy uses `app.my_program_ids()`, so the covering teacher does not
+  get that programme's register or diary (widening it safely needs date-bounded program ids in every policy; not built).
+  Screens `#/staff-attendance` (principal's day and month, the accountant's month, everyone's My attendance). RLS: the
+  principal and the accountant every attendance row (the accountant's screen shows counts only, but the rows include the
+  principal's notes), other staff their own; cover the principal and the two teachers named in it. Kept under retention
+  (an employment record; owner decision pending).
+- **Privacy notice v5**: two paragraphs (incidents and accidents; permission slips and invitations) and the retention
+  sentence; `app.consent_version()` is 'v5' and 0015 refreshes every `photo_consent_flags` row.
+- Tests: `tests/w5-incidents.test.mjs`, `tests/w5-slips.test.mjs`, `tests/w5-menu.test.mjs`,
+  `tests/w5-staff-attendance.test.mjs`, pgTAP `p5_*` in `supabase/tests/rls.test.sql`, seven permission-matrix read rows
+  and nine action rows, `tests-supabase/w5.test.mjs`.
+
+
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.

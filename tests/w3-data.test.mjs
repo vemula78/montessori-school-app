@@ -17,7 +17,7 @@ const TODAY = todayISO(NOW);
 const ctx = (role, id) => ({ actor: { role, id }, now: NOW.toISOString(), today: TODAY });
 
 test('schema v7: migrate v6 → v7 adds medAuthorisations, medDoses and staffDocuments empty and changes nothing else; the seed is valid', () => {
-  assert.equal(SCHEMA_VERSION, 8);
+  assert.equal(SCHEMA_VERSION, 9);
   assert.deepEqual(V7_COLLECTIONS, ['medAuthorisations', 'medDoses', 'staffDocuments']);
   for (const c of V7_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v6 = buildSeed(NOW);
@@ -84,8 +84,8 @@ test('privacy notice v4: the four changes agree (UI, registry, 0013 defines app.
   const { readFileSync } = await import('node:fs');
   const Priv = await import('../src/ui/privacy.js');
   const { CONSENT_VERSION } = await import('../src/domain/commands.js');
-  assert.equal(Priv.PRIVACY_VERSION, 'v4');
-  assert.equal(CONSENT_VERSION, 'v4');
+  assert.equal(Priv.PRIVACY_VERSION, 'v5', 'v5 followed (Phase 5, 0015; tests/w5-incidents)');
+  assert.equal(CONSENT_VERSION, 'v5');
   const mig = readFileSync(new URL('../supabase/migrations/0013_medication_staff_documents.sql', import.meta.url), 'utf8');
   assert.match(mig, /function app\.consent_version\(\)[^$]*\$\$ select 'v4'::text \$\$/);
   assert.match(mig, /select app\.refresh_photo_consent\(array\(select id from public\.students\)\);/);

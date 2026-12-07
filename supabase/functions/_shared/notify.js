@@ -114,6 +114,13 @@ export function pushMessages(name, before, after, result) {
     out.push({ guardianIds: guardiansOf(after, [e.studentId]), studentIds: [e.studentId], purposes: ['push'],
       payload: { title: 'Please send to school', body: `${items}${s ? ` for ${s.firstName}` : ''}`, url: '#/diary', tag: `needs-${e.id}` } });
   }
+  // an incident report (schema v9) newly shared with the parents: at once when the child was hurt, else when the principal
+  // reviews it — the child's guardians, never the text
+  if ((name === 'incidents.record' || name === 'incidents.review') && result && result.sharedAt && !byId(before.incidents || [], result.id)?.sharedAt) {
+    const s = byId(after.students, result.studentId);
+    out.push({ guardianIds: guardiansOf(after, [result.studentId]), studentIds: [result.studentId], purposes: ['push'],
+      payload: { title: result.injury !== 'none' ? 'Your child was hurt at school' : 'Incident report', body: `A report about ${s ? s.firstName : 'your child'} is ready to read`, url: '#/incidents', tag: `incident-${result.id}` } });
+  }
   // an urgent notice (batch 2) is always important, so it is always pushed, with "Urgent" in the title
   if ((name === 'notices.send' || name === 'transport.runningLate') && result && result.important) {
     const rs = after.noticeReceipts.filter(r => r.noticeId === result.id);

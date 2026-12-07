@@ -79,6 +79,9 @@ const ENUMS = {
   staffDocuments: ['active', 'removed'],
   enquiries: ['new', 'contacted', 'visitBooked', 'visited', 'offered', 'waitlisted', 'admitted', 'declined', 'withdrawn'],
   inventoryItems: ['active', 'retired'],
+  slips: ['open', 'closed'],
+  staffAttendance: ['present', 'halfDay', 'late', 'absent', 'onLeave'],
+  coverAssignments: ['active', 'cancelled'],
 };
 const LEVELS = ['toddlers', 'mont1', 'mont2', 'mont3'];
 const AREAS = ['practicalLife', 'sensorial', 'language', 'math', 'culture'];
@@ -487,6 +490,25 @@ function checks(db, add, v) {
     if (!(Number.isSafeInteger(i.quantity) && i.quantity >= 0)) add('BAD_QUANTITY', 'inventoryItem', i.id, 'quantity is not a whole number of at least 0');
   }
   for (const m of db.inventoryMovements) ref('inventoryMovement', m.id, 'itemId', 'inventoryItems', m.itemId);
+  // schema v9 (Phase 5)
+  for (const r of db.incidents) {
+    ref('incident', r.id, 'studentId', 'students', r.studentId);
+    if (r.ackAt && !r.sharedAt) add('BAD_STATE', 'incident', r.id, 'acknowledged before it was shared');
+  }
+  for (const r of db.slipReplies) {
+    ref('slipReply', r.id, 'slipId', 'slips', r.slipId);
+    ref('slipReply', r.id, 'studentId', 'students', r.studentId);
+    if (r.id !== `slr-${r.slipId}-${r.studentId}`) add('BAD_ID', 'slipReply', r.id, 'id is not slr-<slipId>-<studentId>');
+  }
+  for (const w of db.menuWeeks) if (w.programId) ref('menuWeek', w.id, 'programId', 'programs', w.programId);
+  for (const a of db.staffAttendance) {
+    ref('staffAttendance', a.id, 'staffId', 'staff', a.staffId);
+    if (a.id !== `sat-${a.date}-${a.staffId}`) add('BAD_ID', 'staffAttendance', a.id, 'id is not sat-<date>-<staffId>');
+  }
+  for (const c of db.coverAssignments) {
+    ref('coverAssignment', c.id, 'programId', 'programs', c.programId);
+    ref('coverAssignment', c.id, 'coverStaffId', 'staff', c.coverStaffId);
+  }
   for (const a of db.leaveAdjustments) {
     ref('leaveAdjustment', a.id, 'staffId', 'staff', a.staffId);
     ref('leaveAdjustment', a.id, 'typeId', 'leaveTypes', a.typeId);

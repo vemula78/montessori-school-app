@@ -68,6 +68,11 @@ async function parentHome(ctx) {
   let urgent = [];
   try { urgent = await api.notices.urgentUnread(); } catch { /* the notice list still shows them */ }
   // "please send" requests from the diary (#83) of the last week that the family has not answered; answered in the diary
+  // Phase 5: incident reports to read and acknowledge, requests to answer, today's lunch
+  let incidentsToRead = [], slipsToAnswer = [], lunches = [];
+  try { incidentsToRead = await api.incidents.awaitingMe(); } catch { /* the Incidents page lists them */ }
+  try { slipsToAnswer = await api.slips.awaitingMe(); } catch { /* the Permission slips page lists them */ }
+  try { lunches = (await api.menu.todayLunch()).filter((l) => l.lunch); } catch { /* the Menu page shows it */ }
   const send = (db.diaryEntries || []).filter((e) => e.type === 'needs' && !e.ackAt && !e.receivedAt && e.date >= addDays(today, -7) && kids.some((k) => k.id === e.studentId && k.status === 'active'));
 
   const cards = [];
@@ -115,6 +120,9 @@ async function parentHome(ctx) {
     <div class="page-head"><div><h1>Hello${g ? ', ' + esc(g.firstName) : ''}</h1><div class="sub">${fdate(today)}</div></div></div>
     ${pending.length ? `<div class="banner warn"><div class="row between"><span><strong>${esc(pending.length)} notice${pending.length === 1 ? ' needs' : 's need'} your acknowledgement.</strong></span><a class="btn sm" href="#/notices">Open notices</a></div></div>` : ''}
     ${meetings.join('')}
+    ${incidentsToRead.map((r) => `<div class="banner warn"><div class="row between"><span><strong>${esc(r.kindLabel)} report about ${esc(r.studentFirstName)}</strong> (${esc(fdate(r.date))}): please read it.</span><a class="btn sm" href="#/incidents?id=${esc(r.id)}">Read</a></div></div>`).join('')}
+    ${slipsToAnswer.map((s) => `<div class="banner"><div class="row between"><span><strong>${esc(s.title)}</strong>: answer by ${esc(fdate(s.replyBy))}.</span><a class="btn sm" href="#/slips">Answer</a></div></div>`).join('')}
+    ${lunches.length ? `<div class="banner"><div class="row between"><span><strong>Today's lunch:</strong> ${esc(lunches.map((l) => (lunches.length > 1 ? `${l.programName}: ${l.lunch.name}` : l.lunch.name)).join('; '))}</span><a class="btn sm" href="#/menu">Menu</a></div></div>` : ''}
     ${send.map((e) => `<div class="banner warn"><div class="row between"><span><strong>Please send to school for ${esc(kids.find((k) => k.id === e.studentId).firstName)}:</strong> ${esc([...e.data.items.filter((i) => i !== 'other').map((i) => ({ spareClothes: 'spare clothes', nappies: 'nappies', wipes: 'wipes' })[i] || i), ...(e.data.note ? [e.data.note] : [])].join(', '))}</span><a class="btn sm" href="#/diary?student=${esc(e.studentId)}&amp;date=${esc(e.date)}">Answer</a></div></div>`).join('')}
     <div id="home-install"></div>
     <div class="stack">${cards.join('') || empty('No children linked to this account')}</div>
@@ -163,10 +171,13 @@ async function teacherHome(ctx) {
   const unseen = leave.filter((r) => r.status === 'active' && !r.seenAt).length;
   let medDue = 0;
   try { medDue = (await api.medication.today()).due; } catch { /* the Medicines page shows them */ }
+  let covering = []; // Phase 5: programmes this teacher covers today (a record: the register stays the programme's own teachers')
+  try { covering = (await api.cover.list({})).filter((c) => c.date === today && c.coverStaffId === persona.staffId); } catch { /* the My attendance page lists them */ }
   return `
     <div class="page-head"><div><h1>Good day, ${esc(me?.firstName || 'teacher')}</h1><div class="sub">${fdate(today)}</div></div></div>
     ${unread ? `<div class="banner"><div class="row between"><span><strong>${esc(unread)} unread parent message${unread === 1 ? '' : 's'}.</strong></span><a class="btn sm" href="#/messages">Open messages</a></div></div>` : ''}
     ${unseen ? `<div class="banner"><div class="row between"><span><strong>${esc(unseen)} absence${unseen === 1 ? '' : 's'} reported by parents, not yet seen.</strong></span><a class="btn sm" href="#/attendance">Open the register</a></div></div>` : ''}
+    ${covering.map((c) => `<div class="banner"><div class="row between"><span><strong>You cover ${esc(c.programName)} today</strong>${c.absentName ? ` for ${esc(c.absentName)}` : ''}.</span><a class="btn sm" href="#/staff-attendance">Details</a></div></div>`).join('')}
     ${medDue ? `<div class="banner warn"><div class="row between"><span><strong>${esc(medDue)} medicine dose${medDue === 1 ? '' : 's'} due today.</strong></span><a class="btn sm" href="#/medication">Open medicines</a></div></div>` : ''}
     <div class="stack">${rows.join('') || empty('No programme assigned')}</div>
     <div class="row between" style="margin-top:20px"><h2 style="margin:0">Coming up</h2><a class="btn sm" href="#/calendar">Calendar</a></div>${eventList(evs)}`;
@@ -224,6 +235,9 @@ async function adminHome(ctx) {
   let enq = null, inv = null; // Phase 4: admissions enquiries and the inventory (their own pages show them)
   try { enq = await api.admissions.attention(); } catch { /* the Admissions page shows them */ }
   try { inv = await api.inventory.attention(); } catch { /* the Inventory page shows them */ }
+  let inc = null, cov = []; // Phase 5: incident reports to review or unacknowledged; programmes without cover today
+  try { inc = await api.incidents.attention(); } catch { /* the Incidents page shows them */ }
+  try { cov = (await api.cover.needed({})).filter((n) => !n.cover); } catch { /* the Staff attendance page shows them */ }
   const evs = await upcomingEvents(ctx);
   const notices = indexBy(db.notices);
   const awaiting = db.noticeReceipts.filter((r) => notices.get(r.noticeId)?.requiresAck && !r.ackAt);
@@ -253,6 +267,9 @@ async function adminHome(ctx) {
     enq && enq.visitsToday && [ctx.href('/admissions', { status: 'visitBooked' }), 'users', `${plural(enq.visitsToday, 'admissions visit', 'admissions visits')} booked for today`],
     enq && enq.notContacted && [ctx.href('/admissions', { status: 'new' }), 'users', `${plural(enq.notContacted, 'enquiry', 'enquiries')} not contacted within 2 days`],
     inv && inv.total > 0 && [ctx.href('/inventory', { filter: inv.low ? 'low' : 'repair' }), 'check', `Inventory: ${plural(inv.low, 'item', 'items')} low on stock, ${plural(inv.repair, 'material', 'materials')} needing repair`],
+    inc && inc.unreviewed && [ctx.href('/incidents', { state: 'unreviewed' }), 'shield', `${plural(inc.unreviewed, 'incident report', 'incident reports')} to review`],
+    inc && inc.unacknowledged && [ctx.href('/incidents', { state: 'shared' }), 'shield', `${plural(inc.unacknowledged, 'incident report', 'incident reports')} not acknowledged by the parents after 24 hours`],
+    cov.length && [ctx.href('/staff-attendance'), 'users', `${plural(cov.length, 'programme', 'programmes')} without cover today (teacher away)`],
     openRequests && [ctx.href('/admin', { tab: 'requests' }), 'shield', `${plural(openRequests, 'open data request', 'open data requests')} (privacy law: answer promptly)`],
     undecided && ['#/settings', 'shield', `${plural(undecided, 'kind of record has', 'kinds of record have')} no retention period yet, so nothing of that kind is ever deleted`],
     leftNoDate && [ctx.href('/people', { status: 'nodate' }), 'users', `${plural(leftNoDate, 'child', 'children')} left without a leaving date (needed for deleting their records on time)`],

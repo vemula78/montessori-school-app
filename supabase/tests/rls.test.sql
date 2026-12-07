@@ -17,10 +17,11 @@
 -- retention deletes evaluations), the evalAttendance hint of load_slice, the v5 snapshot.
 -- Migration 0011 (wave 2) from "wave 2" below: health alerts kept out of the student document, the driver's absence dates and
 -- pick-up people, teachers' trips without positions, a closed staff record closing the sign-in, the multi-row load hints.
+-- Migrations 0012–0015 (staff leave, batch 2, Phase 4, Phase 5) each have their own section near the end.
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(372);
+select plan(418);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -279,7 +280,7 @@ insert into public.reports (id, doc) values
   ('rep-t-draft', jsonb_build_object('id', 'rep-t-draft', 'studentId', 'stu-04', 'academicYearId', 'AY-T', 'termName', 'Term 2', 'status', 'draft', 'progress', '[]'::jsonb, 'observations', '[]'::jsonb));
 insert into storage.objects (bucket_id, name) values ('child-photos', 'stu-04/pho-t-ok.jpg');
 
-select is(app.consent_version(), 'v4', 'p3_consent_version_is_v4 (v3 since migration 0011, v4 since 0013: medicines in the notice)');
+select is(app.consent_version(), 'v5', 'p3_consent_version_is_v5 (v3 since migration 0011, v4 since 0013, v5 since 0015: incidents and permission slips)');
 select tests.as_user('00000000-0000-4000-8000-000000000006');
 select ok((select count(*) from public.observations) > 0 and (select bool_and(shared_at is not null and student_id in ('stu-03', 'stu-04')) from public.observations),
   'p3_parent_sees_only_shared_observations_of_own_children');
@@ -292,7 +293,7 @@ select is((select count(*)::int from public.presentations), 0, 'p3_parent_sees_n
 select is((select jsonb_array_length(public.my_snapshot()->'progressEvents')), 0, 'p3_snapshot_parent_has_no_progress_events');
 select ok((select bool_and(e->>'sharedAt' is not null) from jsonb_array_elements(public.my_snapshot()->'observations') e)
   and jsonb_array_length(public.my_snapshot()->'observations') > 0, 'p3_snapshot_parent_observations_all_shared');
-select is((public.my_snapshot()->>'schemaVersion')::int, 8, 'p3_snapshot_schema_version (8 since migration 0014)');
+select is((public.my_snapshot()->>'schemaVersion')::int, 9, 'p3_snapshot_schema_version (9 since migration 0015)');
 select ok((select bool_and(guardian_id = 'grd-02') from public.consents), 'p3_parent_reads_own_consents_only');
 select is((select count(*)::int from storage.objects), 0, 'p3_parent_reads_no_storage_objects');
 reset role;
@@ -410,7 +411,7 @@ reset role;
 select tests.as_user_aal('00000000-0000-4000-8000-000000000001', 'aal2');
 select is((select count(*) from public.students), (select stu from totals), 'adm_enrolled_principal_aal2_sees_all');
 select is(public.my_snapshot()->>'status', 'active', 'adm_aal2_snapshot_active');
-select is((public.my_snapshot()->>'schemaVersion')::int, 8, 'adm_snapshot_schema_version (8 since migration 0014)');
+select is((public.my_snapshot()->>'schemaVersion')::int, 9, 'adm_snapshot_schema_version (9 since migration 0015)');
 reset role;
 insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
 values ('00000000-0000-4000-8000-0000000000f2', '00000000-0000-4000-8000-000000000002', 'pgtap', 'totp', 'verified', now(), now(), 'JBSWY3DPEHPK3PXP');
@@ -540,7 +541,7 @@ reset role;
 select is((public.load_slice('{dataRequests}'::text[], '{"exportGuardianId":"grd-01"}'::jsonb))->'db'->'dataRequests' @> '[{"id":"drq-t-2"}]'::jsonb
   and jsonb_array_length((public.load_slice('{dataRequests}'::text[], '{"exportGuardianId":"grd-01"}'::jsonb))->'db'->'dataRequests') = 1, true, 'adm_load_slice_data_requests_of_the_export_guardian');
 select is((public.load_slice('{}'::text[], '{"callerUserId":"00000000-0000-4000-8000-000000000003"}'::jsonb))->'db'->'callerTwoStep', '{"enrolled": false, "required": false}'::jsonb, 'adm_load_slice_returns_caller_two_step');
-select is((public.load_slice('{}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '8', 'adm_load_slice_schema_version (8 since migration 0014)');
+select is((public.load_slice('{}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '9', 'adm_load_slice_schema_version (9 since migration 0015)');
 
 -- ---------------------------------------------------------------- care (0009): absences, pick-up people, pick-ups
 -- read like the diary: principal all, teacher own programmes, parent own consented children; accountant and driver nothing
@@ -559,7 +560,7 @@ reset role;
 select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract(epoch from now())::bigint + 5);
 select is((select array_agg(id order by id) from public.leave_requests where id like 'lv-t-%'), array['lv-t-1'], 'care_parent_reads_own_child_absences_only');
 select ok(exists (select 1 from public.pickup_contacts where id = 'pkc-t-1') and exists (select 1 from public.pickups where student_id = 'stu-02'), 'care_parent_reads_own_pickup_people_and_log');
-select is(public.my_snapshot()->>'schemaVersion', '8', 'care_snapshot_schema_version (8 since migration 0014)');
+select is(public.my_snapshot()->>'schemaVersion', '9', 'care_snapshot_schema_version (9 since migration 0015)');
 select ok(public.my_snapshot()->'leaveRequests' @> '[{"id":"lv-t-1"}]'::jsonb and not (public.my_snapshot()->'leaveRequests' @> '[{"id":"lv-t-2"}]'::jsonb), 'care_snapshot_absences_own_only');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
@@ -594,7 +595,7 @@ select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract
 select is((select array_agg(id order by id) from public.evaluations), array['evl-AY2025-26-stu-01', 'evl-AY2025-26-stu-02'], 'v5_parent_reads_published_reports_of_own_children_only');
 select ok(public.my_snapshot()->'evaluations' @> '[{"id":"evl-AY2025-26-stu-02"}]'::jsonb and not (public.my_snapshot()->'evaluations' @> '[{"id":"evl-AY2026-27-stu-02"}]'::jsonb), 'v5_snapshot_published_only_for_parents');
 select is((select count(*)::int from public.signatures), 0, 'v5_parent_reads_no_signature_rows');
-select is(public.my_snapshot()->>'schemaVersion', '8', 'v5_snapshot_schema_version (8 since migration 0014)');
+select is(public.my_snapshot()->>'schemaVersion', '9', 'v5_snapshot_schema_version (9 since migration 0015)');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000006'); -- grd-02: another family
 select is((select count(*)::int from public.evaluations where student_id in ('stu-01', 'stu-02')), 0, 'v5_another_family_reads_none');
@@ -758,7 +759,7 @@ select is((select count(*)::int from public.leave_types) + (select count(*)::int
 select is(public.my_snapshot()->'staffLeaveRequests', '[]'::jsonb, 'hr_parent_snapshot_has_no_staff_leave');
 select throws_ok($$insert into public.staff_leave_requests (id, doc) values ('slv-x', '{}')$$, '42501', null, 'hr_signed_in_user_cannot_write_leave');
 reset role;
-select is((public.load_slice('{leaveTypes,staffLeaveRequests,leaveAdjustments}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '8', 'hr_load_slice_schema_version (8 since migration 0014)');
+select is((public.load_slice('{leaveTypes,staffLeaveRequests,leaveAdjustments}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '9', 'hr_load_slice_schema_version (9 since migration 0015)');
 select is(jsonb_array_length(public.load_slice('{leaveTypes,staffLeaveRequests,leaveAdjustments}'::text[], '{}'::jsonb)->'db'->'staffLeaveRequests'), 4, 'hr_load_slice_loads_requests_whole');
 select throws_ok($$select public.persist('pgtap-hr', 0, jsonb_build_object('deletes', jsonb_build_object('staffLeaveRequests', jsonb_build_array('slv-none'))))$$, null, null, 'hr_persist_refuses_deleting_leave_records');
 select throws_ok($$insert into public.staff_leave_requests (id, doc) values ('slv-bad', '{"id":"slv-bad","staffId":"stf-principal","fromDate":"2099-01-01","toDate":"2099-01-01","status":"maybe"}')$$, '23514', null, 'hr_request_status_is_checked');
@@ -767,9 +768,9 @@ select throws_ok($$insert into public.staff_leave_requests (id, doc) values ('sl
 -- Seed: three medicines for Primary A children of grd-03, grd-15 and grd-05 (one stopped) with a few doses; eight staff
 -- documents (principal 1, teacher-pa 2, teacher-toddler 1, teacher-pb 1, accountant 1, driver-1 2; driver-2 none).
 reset role;
-select is(app.consent_version(), 'v4', 'b2_consent_version_is_v4 (0013: medicines in the notice)');
-select ok((select count(*) from public.consents where doc->>'version' = 'v4') > 0 and (select ok from public.photo_consent_flags where student_id = 'stu-03'), 'b2_photo_flags_follow_notice_v4');
-select is((public.load_slice('{medAuthorisations,medDoses,staffDocuments}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '8', 'b2_load_slice_schema_version (8 since migration 0014)');
+select is(app.consent_version(), 'v5', 'b2_consent_version_is_current (v4 in 0013: medicines; v5 since 0015)');
+select ok((select count(*) from public.consents where doc->>'version' = app.consent_version()) > 0 and (select ok from public.photo_consent_flags where student_id = 'stu-03'), 'b2_photo_flags_follow_the_current_notice');
+select is((public.load_slice('{medAuthorisations,medDoses,staffDocuments}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '9', 'b2_load_slice_schema_version (9 since migration 0015)');
 select is(jsonb_array_length(public.load_slice('{medAuthorisations}'::text[], '{}'::jsonb)->'db'->'medAuthorisations'), 3, 'b2_load_slice_loads_medicines_whole');
 select lives_ok($$select public.persist('pgtap-med', 0, '{"upserts":{"medAuthorisations":[{"id":"med-t-1","studentId":"stu-04","guardianId":"grd-02","medicine":"Fake syrup","dose":"5 ml","route":"mouth","schedule":{"kind":"times","times":["09:30"]},"fromDate":"2026-10-01","toDate":"2099-01-01","storage":"","declaredAt":"2026-10-01T03:00:00.000Z","status":"active","createdAt":"2026-10-01T03:00:00.000Z","stoppedAt":null,"stoppedBy":null}],
   "medDoses":[{"id":"mdd-t-1","authId":"med-t-1","studentId":"stu-04","date":"2026-10-01","time":"09:35","slot":"09:30","outcome":"given","dose":"5 ml","reason":null,"givenBy":"stf-teacher-pa","witnessId":null,"note":"","recordedAt":"2026-10-01T04:05:00.000Z"}]}}'::jsonb)$$, 'b2_persist_writes_medicines');
@@ -778,7 +779,7 @@ select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
 select is((select count(*)::int from public.med_authorisations), 4, 'b2_principal_reads_every_medicine');
 select ok((select count(*) from public.med_doses) > 0, 'b2_principal_reads_doses');
 select is(jsonb_array_length(public.my_snapshot()->'medAuthorisations'), 4, 'b2_principal_snapshot_has_every_medicine');
-select is(public.my_snapshot()->>'schemaVersion', '8', 'b2_snapshot_schema_version (8 since migration 0014)');
+select is(public.my_snapshot()->>'schemaVersion', '9', 'b2_snapshot_schema_version (9 since migration 0015)');
 select is((select count(*)::int from public.staff_documents), 8, 'b2_principal_reads_every_staff_document');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000002'); -- teacher-pa
@@ -815,7 +816,7 @@ select is((select count(*)::int from public.med_authorisations where id = 'med-t
 -- Seed: seven enquiries (one declined); eight inventory items (whole school 2, Primary A 3, Primary B 1, Toddler 2) with
 -- nine movements (whole school 4, Primary A 2, Primary B 1, Toddler 2); a received "please send" of stu-06 (Primary A).
 reset role;
-select is((public.load_slice('{enquiries,inventoryItems,inventoryMovements}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '8', 'p4_load_slice_schema_version_8');
+select is((public.load_slice('{enquiries,inventoryItems,inventoryMovements}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '9', 'p4_load_slice_schema_version (9 since migration 0015)');
 select is(jsonb_array_length(public.load_slice('{enquiries}'::text[], '{}'::jsonb)->'db'->'enquiries'), 7, 'p4_load_slice_loads_enquiries_whole');
 select lives_ok($$select public.persist('pgtap-p4', 0, '{"upserts":{"enquiries":[{"id":"enq-t-1","enquirerName":"Fake Demoson","relationship":"Mother","phone":"+91-90000-00599","email":"","childFirstName":"Fake","childDob":"2024-01-01","programId":"prog-primary-a","startMonth":"2027-06","source":"phone","notes":"","enquiredOn":"2026-10-01","status":"new","visitDate":null,"visitTime":null,"studentId":null,"activity":[],"createdBy":"stf-principal","createdAt":"2026-10-01T03:00:00.000Z","updatedAt":"2026-10-01T03:00:00.000Z","updatedOn":"2026-10-01","closedOn":null}],
   "inventoryItems":[{"id":"inv-t-1","name":"Fake beads","kind":"material","programId":"prog-primary-b","quantity":2,"unit":"sets","reorderLevel":null,"condition":"good","location":"","note":"","status":"active","createdBy":"stf-principal","createdAt":"2026-10-01T03:00:00.000Z","updatedAt":"2026-10-01T03:00:00.000Z","updatedBy":"stf-principal"}],
@@ -829,7 +830,7 @@ select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
 select is((select count(*)::int from public.enquiries), 8, 'p4_principal_reads_every_enquiry');
 select is((select count(*)::int from public.inventory_items), 9, 'p4_principal_reads_every_item');
 select is((select count(*)::int from public.inventory_movements), 10, 'p4_principal_reads_every_movement');
-select is(public.my_snapshot()->>'schemaVersion', '8', 'p4_snapshot_schema_version_8');
+select is(public.my_snapshot()->>'schemaVersion', '9', 'p4_snapshot_schema_version (9 since migration 0015)');
 select is(jsonb_array_length(public.my_snapshot()->'enquiries'), 8, 'p4_principal_snapshot_has_every_enquiry');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
@@ -858,6 +859,76 @@ reset role;
 select throws_ok($$select public.persist('pgtap-p4x', 0, '{"deletes":{"inventoryItems":["inv-t-1"]}}'::jsonb)$$, null, null, 'p4_persist_refuses_deleting_inventory');
 select lives_ok($$select public.persist('pgtap-p4', 1, '{"deletes":{"enquiries":["enq-t-1"]}}'::jsonb)$$, 'p4_retention_may_delete_enquiries');
 select is((select count(*)::int from public.enquiries where id = 'enq-t-1'), 0, 'p4_enquiry_deleted');
+
+-- ---------------------------------------------------------------- Phase 5 (0015, schema v9): incidents, permission slips, menu, staff attendance, cover, notice v5
+-- Seed: three incidents (stu-04 bump shared and acknowledged; stu-01 bite shared, not acknowledged; stu-05 no injury, not
+-- reviewed); two requests (whole-school permission; Primary A RSVP) with four answers (grd-02: stu-03, stu-04 twice;
+-- grd-01: stu-01); three menu weeks; 25 staff attendance rows (every staff member on three days, teacher-pa today too);
+-- one cover row (Primary B, stf-teacher-pb covering stf-teacher-float).
+reset role;
+select is(app.consent_version(), 'v5', 'p5_consent_version_is_v5 (0015: incidents and permission slips in the notice)');
+select ok((select count(*) from public.consents where doc->>'version' = 'v5') > 0 and (select ok from public.photo_consent_flags where student_id = 'stu-03'), 'p5_photo_flags_follow_notice_v5');
+select is((public.load_slice('{incidents,slips,slipReplies,menuWeeks,staffAttendance,coverAssignments}'::text[], '{}'::jsonb))->'db'->>'schemaVersion', '9', 'p5_load_slice_schema_version_9');
+select is(jsonb_array_length(public.load_slice('{staffAttendance}'::text[], '{}'::jsonb)->'db'->'staffAttendance'), 25, 'p5_load_slice_loads_staff_attendance_whole');
+select lives_ok($$select public.persist('pgtap-p5', 0, '{"upserts":{
+  "incidents":[{"id":"inc-t-1","kind":"incident","studentId":"stu-04","date":"2026-10-01","time":"10:00","place":"Garden","what":"Fake test incident","injury":"none","firstAid":"","firstAidBy":null,"witnesses":[],"parentPhonedAt":null,"followUp":"","sharedAt":null,"reviewedAt":null,"reviewedBy":null,"ackAt":null,"ackBy":null,"ackComment":"","recordedBy":"stf-teacher-pa","recordedAt":"2026-10-01T04:40:00.000Z"}],
+  "slips":[{"id":"slp-t-1","title":"Fake test walk","details":"","eventDate":null,"calendarEventId":null,"programIds":["prog-toddler"],"kind":"permission","replyBy":"2099-01-01","status":"open","createdBy":"stf-teacher-toddler","createdByRole":"teacher","createdAt":"2026-10-01T03:00:00.000Z","closedAt":null}],
+  "slipReplies":[{"id":"slr-slp-t-1-stu-03","slipId":"slp-t-1","studentId":"stu-03","guardianId":"grd-02","answer":"yes","attending":null,"note":"","at":"2026-10-01T05:00:00.000Z","changes":0}],
+  "coverAssignments":[{"id":"cov-2099-01-05-prog-primary-a","date":"2099-01-05","programId":"prog-primary-a","absentStaffId":"stf-teacher-pa","coverStaffId":"stf-teacher-toddler","note":"","status":"active","by":"stf-principal","at":"2026-10-01T03:00:00.000Z"}]}}'::jsonb)$$, 'p5_persist_writes_the_v9_collections');
+select throws_ok($$insert into public.incidents (id, doc) values ('inc-bad', '{"id":"inc-bad","studentId":"stu-04","injury":"broken"}')$$, '23514', null, 'p5_incident_injury_is_checked');
+select throws_ok($$insert into public.incidents (id, doc) values ('inc-bad2', '{"id":"inc-bad2","studentId":"stu-04","injury":"none","sharedAt":null,"ackAt":"2026-10-01T05:00:00.000Z"}')$$, '23514', null, 'p5_incident_acknowledged_only_once_shared');
+select throws_ok($$insert into public.slip_replies (id, doc) values ('slr-x', '{"id":"slr-x","slipId":"slp-t-1","studentId":"stu-04"}')$$, '23514', null, 'p5_answer_id_names_request_and_child');
+select throws_ok($$insert into public.slip_replies (id, doc) values ('slr-slp-none-stu-04', '{"id":"slr-slp-none-stu-04","slipId":"slp-none","studentId":"stu-04"}')$$, '23503', null, 'p5_answer_needs_its_request');
+select throws_ok($$insert into public.staff_attendance (id, doc) values ('sat-2099-01-05-stf-driver-2', '{"id":"sat-2099-01-05-stf-driver-2","staffId":"stf-driver-2","date":"2099-01-05","status":"sleeping"}')$$, '23514', null, 'p5_staff_attendance_status_is_checked');
+select throws_ok($$insert into public.cover_assignments (id, doc) values ('cov-x', '{"id":"cov-x","date":"2099-01-05","programId":"prog-primary-b","coverStaffId":"stf-teacher-pa"}')$$, '23514', null, 'p5_cover_id_names_day_and_programme');
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select is((select count(*)::int from public.incidents), 4, 'p5_principal_reads_every_incident');
+select is((select count(*)::int from public.slips) || '/' || (select count(*)::int from public.slip_replies), '3/5', 'p5_principal_reads_every_request_and_answer');
+select is((select count(*)::int from public.staff_attendance), 25, 'p5_principal_reads_all_staff_attendance');
+select is((select count(*)::int from public.cover_assignments), 2, 'p5_principal_reads_every_cover');
+select is(public.my_snapshot()->>'schemaVersion', '9', 'p5_snapshot_schema_version_9');
+select is(jsonb_array_length(public.my_snapshot()->'incidents'), 4, 'p5_principal_snapshot_has_every_incident');
+select ok((select count(*) from public.audit_log where entity = 'incident') > 0, 'p5_principal_reads_incident_audit');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000002'); -- teacher-pa (Primary A)
+select is((select array_agg(distinct student_id order by student_id) from public.incidents), array['stu-01', 'stu-04'], 'p5_teacher_reads_own_programme_incidents_shared_or_not');
+select is((select count(*)::int from public.incidents), 3, 'p5_teacher_reads_three_incidents');
+select is((select count(*)::int from public.slips), 2, 'p5_teacher_reads_whole_school_and_own_programme_requests');
+select ok(not exists (select 1 from public.slip_replies r join public.students s on s.id = r.student_id where s.program_id <> 'prog-primary-a'), 'p5_teacher_reads_only_own_programme_answers');
+select is((select count(*)::int from public.slip_replies), 3, 'p5_teacher_reads_three_answers');
+select is((select count(*)::int from public.menu_weeks), 3, 'p5_teacher_reads_the_menu');
+select is((select array_agg(distinct staff_id) from public.staff_attendance), array['stf-teacher-pa'], 'p5_teacher_reads_only_own_attendance');
+select is((select array_agg(id) from public.cover_assignments), array['cov-2099-01-05-prog-primary-a'], 'p5_teacher_reads_the_cover_of_their_own_absence_only');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
+select is((select count(*)::int from public.incidents) + (select count(*)::int from public.slips) + (select count(*)::int from public.slip_replies) + (select count(*)::int from public.cover_assignments), 0, 'p5_accountant_reads_no_incident_request_answer_or_cover');
+select is((select count(*)::int from public.staff_attendance), 25, 'p5_accountant_reads_staff_attendance_for_the_monthly_sheet');
+select is((select count(*)::int from public.menu_weeks), 3, 'p5_accountant_reads_the_menu');
+select is((select count(*)::int from public.audit_log where entity = 'incident'), 0, 'p5_accountant_reads_no_incident_audit');
+select is((select count(*)::int from public.audit_log where entity in ('appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication')), 0, 'p5_accountant_audit_keeps_0013_exclusions');
+select ok((select count(*) from public.audit_log where entity = 'slip') > 0, 'p5_accountant_reads_other_new_audit');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000004'); -- driver-1
+select is((select count(*)::int from public.incidents) + (select count(*)::int from public.slips) + (select count(*)::int from public.slip_replies) + (select count(*)::int from public.menu_weeks) + (select count(*)::int from public.cover_assignments), 0, 'p5_driver_reads_no_incident_request_menu_or_cover');
+select is((select array_agg(distinct staff_id) from public.staff_attendance), array['stf-driver-1'], 'p5_driver_reads_only_own_attendance');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000006'); -- parent grd-02 (stu-03 Toddler, stu-04 Primary A)
+select is((select array_agg(student_id) from public.incidents), array['stu-04'], 'p5_parent_reads_only_shared_reports_of_own_children');
+select is((select count(*)::int from public.slips), 3, 'p5_parent_reads_requests_that_go_to_their_children');
+select is((select array_agg(distinct student_id order by student_id) from public.slip_replies), array['stu-03', 'stu-04'], 'p5_parent_reads_own_childrens_answers');
+select is((select count(*)::int from public.menu_weeks), 3, 'p5_parent_reads_the_menu');
+select is((select count(*)::int from public.staff_attendance) + (select count(*)::int from public.cover_assignments), 0, 'p5_parent_reads_no_staff_attendance_or_cover');
+select is(jsonb_array_length(public.my_snapshot()->'incidents'), 1, 'p5_parent_snapshot_has_own_shared_report_only');
+select throws_ok($$insert into public.slip_replies (id, doc) values ('slr-x', '{}')$$, '42501', null, 'p5_signed_in_user_cannot_write_an_answer');
+reset role;
+-- parent grd-01 (stu-01 Primary A, stu-02 Primary B); a fresh token: this user was signed out everywhere above
+select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract(epoch from now())::bigint + 5);
+select is((select count(*)::int from public.slips), 2, 'p5_other_parent_reads_no_toddler_request');
+select is((select array_agg(student_id) from public.slip_replies), array['stu-01'], 'p5_other_parent_reads_only_own_answer');
+reset role;
+select throws_ok($$select public.persist('pgtap-p5x', 0, '{"deletes":{"staffAttendance":["sat-none"]}}'::jsonb)$$, null, null, 'p5_persist_refuses_deleting_staff_attendance');
+select lives_ok($$select public.persist('pgtap-p5', 1, '{"deletes":{"slipReplies":["slr-slp-t-1-stu-03"],"incidents":["inc-t-1"]}}'::jsonb)$$, 'p5_retention_may_delete_incidents_and_answers');
+select is((select count(*)::int from public.incidents where id = 'inc-t-1') + (select count(*)::int from public.slip_replies where id = 'slr-slp-t-1-stu-03'), 0, 'p5_incident_and_answer_deleted');
 
 select * from finish();
 rollback;

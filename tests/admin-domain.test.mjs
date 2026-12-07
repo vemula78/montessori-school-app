@@ -265,7 +265,7 @@ test('permission matrix: a policy requiring two-step closes the unenrolled accou
 
 // ---------------------------------------------------------------- schema v3
 test('schema v3: dataRequests collection and school.announcement; migrate v2 → v3 adds them empty and keeps everything else', () => {
-  assert.equal(SCHEMA_VERSION, 8, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
+  assert.equal(SCHEMA_VERSION, 9, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
   assert.ok(COLLECTIONS.includes('dataRequests'));
   const v2 = seed();
   delete v2.dataRequests; delete v2.school.announcement; v2.schemaVersion = 2;
@@ -285,5 +285,5 @@ test('schema v3: dataRequests collection and school.announcement; migrate v2 →
   assert.deepEqual(migrate(kept).school.announcement.text, 'x', 'migrate is idempotent on v3');
   const bad = structuredClone(m); bad.school.announcement = { text: 'y'.repeat(300), tone: 'info', until: null };
   assert.ok(validateDb(bad).some(v => v.code === 'BAD_SCHOOL'));
-  assert.equal(CONSENT_VERSION, 'v4', 'v3 came with wave 2 (migration 0011), v4 with batch 2 (0013)');
+  assert.equal(CONSENT_VERSION, 'v5', 'v3 came with wave 2 (migration 0011), v4 with batch 2 (0013), v5 with Phase 5 (0015)');
 });

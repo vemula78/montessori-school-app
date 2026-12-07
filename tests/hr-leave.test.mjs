@@ -28,7 +28,7 @@ const apply = (db, who, code, fromDate, toDate, extra = {}, today) => run(db, wh
 const bal = (db, staffId, code) => leaveBalances(db, staffId, AY).find(b => b.code === code);
 
 test('schema v6: migrate v5 → v6 adds the three staff-leave collections empty and changes nothing else; the seed is valid', () => {
-  assert.equal(SCHEMA_VERSION, 8);
+  assert.equal(SCHEMA_VERSION, 9);
   for (const c of V6_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v5 = buildSeed(NOW);
   for (const c of V6_COLLECTIONS) delete v5[c];
@@ -257,9 +257,10 @@ test('audit log: the accountant does not read staff-leave decisions, cancellatio
   await api.ready();
   const HR_ENTITIES = ['staffLeave', 'leaveAdjustment'];
   api.session.set('persona-stf-principal');
-  assert.ok((await api.audit.list({})).some(r => HR_ENTITIES.includes(r.entity)), 'the sample data has staff-leave audit rows');
+  assert.ok((await api.audit.list({ entity: 'staffLeave' })).length > 0, 'the sample data has staff-leave audit rows (filtered: the log pages at 100 rows)');
   api.session.set('persona-stf-accountant');
   const rows = await api.audit.list({});
   assert.ok(rows.length > 0, 'the accountant still reads the rest of the log');
   assert.ok(!rows.some(r => HR_ENTITIES.includes(r.entity)));
+  for (const entity of HR_ENTITIES) assert.deepEqual(await api.audit.list({ entity }), [], entity);
 });
