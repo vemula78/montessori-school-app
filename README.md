@@ -190,7 +190,48 @@ owner's HRMS.
 - Tests: `tests/hr-leave.test.mjs`, `tests/hr-leave-ui.test.mjs`, pgTAP `hr_*` in `supabase/tests/rls.test.sql`,
   `tests-supabase/hr.test.mjs`.
 
-## Phase 2 / real app
+### Batch 2: medicines, staff documents, urgent notices (schema v7, migration 0013)
+
+One migration (`0013_medication_staff_documents.sql`, **not yet applied to the cloud**) and privacy notice **v4**.
+
+- **Medicines at school** (`src/domain/medication.js`, slice `medication`, collections `medAuthorisations`, `medDoses`).
+  A parent (either guardian with live account consent) authorises a medicine for their own child: name, dose, how it is
+  given (by mouth, skin, eye, ear, nose, inhaler, other), one to six times a day or "only when needed" with the reason,
+  first and last day (from today, at most 92 days), where it is stored, and a declaration tick (`declared` must be
+  exactly `true`). At most 10 live authorisations per child. Only the family stops one early (`medication.stop`). The
+  principal or the child's teacher records each dose (`medication.recordDose`): given (the dose defaults to the
+  authorised one) or not given with a reason (refused, absent, none left, other), an optional witness (active staff, not
+  the giver) and a note; always today's date; a scheduled time once a day; refused outside an active authorisation
+  (not started, ended, stopped). Screen `#/medication`: the parent's medicines and full dose log per child, the
+  teachers' "Medicines today" (each child's times due or recorded, storage note, when-needed medicines), the
+  principal's programme filter, a child's full log by `?studentId=`. Home: the teacher sees doses due today; each
+  child's card on the parent's home links to it (the parent's phone tab bar keeps its seven tabs).
+  RLS: the principal all; a teacher the children of their programmes; a parent their own children; the accountant and
+  drivers nothing. Audit entity `medication` (ids and outcomes only) is the principal's. Retention: deleted with the
+  attendance category after a child leaves; in the family export (`medicinesAuthorised`, `medicineDoses`). Guardian
+  erasure keeps them (the child's school record, like the register).
+- **Staff documents** (`src/domain/staff-docs.js`, slice `staffDocs`, collection `staffDocuments`). The principal records
+  per staff member: first aid, police verification, driving licence, medical fitness, training certificate or other,
+  with issue and expiry dates and a note. **No file is taken, and of a reference number only the last 4 characters are
+  kept**: `api.staffDocs.save` cuts it before the command is sent, the command refuses more than 4 characters, and a
+  CHECK in 0013 refuses it too. Removing keeps the row (`status: 'removed'`). States: expired (before today), expiring
+  (today to 30 days), valid, no expiry; "missing" = an active driver with no driving licence valid today. Screen
+  `#/staff-documents`: the principal's list with filters (all, expiring, expired, missing) and edit/remove; every other
+  staff member's read-only "My documents". The principal's home shows one Needs attention row. RLS: the principal all,
+  any other staff member their own, parents nothing. Audit entity `staffDocument` (type and dates, never the note or the
+  reference) is the principal's. Kept under retention (staff data); not in the families' privacy notice.
+- **Urgent notices** (no new table). `notices.send` with `urgent: true` (the principal, or a teacher for their own
+  programme) also sets `important`, so it is always pushed, titled "Urgent notice" (there is no quiet-hours rule to
+  skip). Parents see unread urgent notices at the top of their home until opened (`api.notices.urgentUnread`). From 30
+  minutes after sending, `api.notices.unread` opens the call list: families who have not read it, with `tel:` links
+  only (no messaging-app links, owner decision); `notices.markCalled` / `unmarkCalled` stamp `calledAt`/`calledBy` on
+  that family's receipt (the principal, or a teacher for a family of their programme).
+- **Privacy notice v4**: a paragraph on medicines (what is kept, who sees it, only the family authorises or stops) and
+  their retention line. Deploying 0013 makes every family accept the notice again before their children's data shows.
+- Tests: `tests/w3-medication.test.mjs`, `tests/w3-staff-docs.test.mjs`, `tests/w3-urgent.test.mjs`,
+  `tests/w3-data.test.mjs`, pgTAP `b2_*` in `supabase/tests/rls.test.sql`, four permission-matrix read rows and three
+  action rows, `tests-supabase/w3.test.mjs`.
+
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.
