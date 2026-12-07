@@ -292,7 +292,7 @@ select is((select count(*)::int from public.presentations), 0, 'p3_parent_sees_n
 select is((select jsonb_array_length(public.my_snapshot()->'progressEvents')), 0, 'p3_snapshot_parent_has_no_progress_events');
 select ok((select bool_and(e->>'sharedAt' is not null) from jsonb_array_elements(public.my_snapshot()->'observations') e)
   and jsonb_array_length(public.my_snapshot()->'observations') > 0, 'p3_snapshot_parent_observations_all_shared');
-select is((public.my_snapshot()->>'schemaVersion')::int, 6, 'p3_snapshot_schema_version (6 since migration 0012)');
+select is((public.my_snapshot()->>'schemaVersion')::int, 7, 'p3_snapshot_schema_version (7 since migration 0013)');
 select ok((select bool_and(guardian_id = 'grd-02') from public.consents), 'p3_parent_reads_own_consents_only');
 select is((select count(*)::int from storage.objects), 0, 'p3_parent_reads_no_storage_objects');
 reset role;
@@ -410,7 +410,7 @@ reset role;
 select tests.as_user_aal('00000000-0000-4000-8000-000000000001', 'aal2');
 select is((select count(*) from public.students), (select stu from totals), 'adm_enrolled_principal_aal2_sees_all');
 select is(public.my_snapshot()->>'status', 'active', 'adm_aal2_snapshot_active');
-select is((public.my_snapshot()->>'schemaVersion')::int, 6, 'adm_snapshot_schema_version (6 since migration 0012)');
+select is((public.my_snapshot()->>'schemaVersion')::int, 7, 'adm_snapshot_schema_version (7 since migration 0013)');
 reset role;
 insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
 values ('00000000-0000-4000-8000-0000000000f2', '00000000-0000-4000-8000-000000000002', 'pgtap', 'totp', 'verified', now(), now(), 'JBSWY3DPEHPK3PXP');
