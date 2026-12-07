@@ -32,6 +32,7 @@ import { previewCurriculumCsv } from '../domain/curriculum.js';
 import { listPresentations } from '../domain/presentations.js';
 import { listObservations, learnerVisible } from '../domain/observations.js';
 import { progressState, progressHistory } from '../domain/progress.js';
+import { nextLessonsForChild } from '../domain/next-lessons.js';
 import { listReports, getReport } from '../domain/reports.js';
 import { photoView } from '../domain/photos.js';
 import { retentionPlan } from '../domain/retention.js';
@@ -671,8 +672,18 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     suggestMapping: op((kind, headers) => { allow('admin', 'accountant'); return I.suggestMapping(kind, headers || []); }),
   };
 
+  /** Read-only learning suggestions (staff of the child). */
+  const learning = {
+    /** nextLessons(studentId) → {ageMonths, areas:[{area, current, next, nextCount, later, laterCount, lastSeen, daysSince, notSeen}]} from the curriculum and the current progress. */
+    nextLessons: op(studentId => {
+      const p = allow('admin', 'teacher'); mustSee(p, studentId);
+      const d = db();
+      return nextLessonsForChild({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { studentId }), student: byId(d.students, studentId), today: today() });
+    }),
+  };
+
   return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
-    school, evaluations, signatures, health, ptm, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    school, evaluations, signatures, health, ptm, learning, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1263,7 +1274,7 @@ export function createApi(opts = {}) {
     refresh: op(() => undefined),
     session, people, setup: surface.setup, notices, threads, calendar, transport, fees, attendance, diary, care: surface.care, audit, admin,
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
-    auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm,
+    auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning,
     /** test hook */
     _storage: () => storage,
   };

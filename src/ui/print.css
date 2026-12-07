@@ -23,3 +23,4 @@ tr, .card { break-inside: avoid; }
 .evr-t, .evr-id, .evr-remarks, .evr-sign, .evr-foot { break-inside: avoid; }
 .evr-head { break-after: avoid; }
 .evr-note { break-before: avoid; }
+.evr + .evr { break-before: page; } /* emergency cards of a whole class: one card per page */

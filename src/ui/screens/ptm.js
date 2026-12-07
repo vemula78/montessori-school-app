@@ -61,7 +61,7 @@ async function staffDetail(ctx, ev) {
     const booked = new Set(open.filter((s) => s.booking).map((s) => s.booking.studentId));
     const notBooked = db.students.filter((s) => s.programId === p.id && s.status === 'active' && !booked.has(s.id));
     const rows = open.map((s) => `<li><div class="row between"><div><strong>${esc(when(s, multiDay))}</strong>${s.teacherName ? ` <small>${esc(s.teacherName)}</small>` : ''}<br>
-        ${s.booking ? `${esc(s.booking.studentName)} <small>(${esc(guardian(s.booking.guardianId))})</small>` : '<span class="muted">Free</span>'}</div>
+        ${s.booking ? `${esc(s.booking.studentName)} <small>(${esc(guardian(s.booking.guardianId))})</small> <a class="btn sm" href="${esc(ctx.href(`/print/ptm-prep/${s.booking.studentId}`))}">Prep sheet</a>` : '<span class="muted">Free</span>'}</div>
         ${s.date >= today ? (s.booking ? `<button class="btn" data-unbook="${esc(s.id)}">Cancel booking</button>` : `<button class="btn ghost" data-cancel="${esc(s.id)}">Remove</button>`) : ''}</div></li>`);
     return `<div class="card stack"><div class="row between"><h3 style="margin:0">${esc(p.name)}</h3>${open.length ? badge(`${booked.size} of ${open.length} booked`, booked.size === open.length ? 'ok' : 'info') : ''}</div>
       ${rows.length ? `<ul class="list">${rows.join('')}</ul>` : empty('No times published yet')}

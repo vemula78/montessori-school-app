@@ -88,6 +88,7 @@ export async function render(ctx) {
       <button class="btn sm" id="a-next" aria-label="Next day"${date >= today ? ' disabled' : ''}>&rarr;</button>
       ${date !== today ? '<button class="btn sm" id="a-today">Today</button>' : ''}
       <span class="muted">${fdate(date)}</span>
+      <a class="btn sm" href="${esc(ctx.href(`/print/emergency-class/${programId}`))}">Emergency cards</a>
     </div>
     ${reported.length ? `<div class="card stack" style="margin-bottom:12px"><h2 style="margin:0">Absences reported by parents</h2><ul class="list">${reported.map((r) => `<li><div class="row between"><div><div class="item-title">${esc(fullName(stu.get(r.studentId)))}</div>
       <small>${fdate(r.fromDate)}${r.toDate !== r.fromDate ? ` to ${fdate(r.toDate)}` : ''}${r.reason ? ` &middot; ${esc(r.reason)}` : ''}</small></div>

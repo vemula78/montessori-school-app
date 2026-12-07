@@ -57,7 +57,7 @@ async function child(ctx) {
   const [programs, routes, guardians] = await Promise.all([api.people.programs(), api.transport.routes(), api.people.guardians()]);
   const mine = guardians.filter((g) => (s.guardianIds || []).includes(g.id));
   const today = todayISO();
-  ctx.el.innerHTML = `${pageHead(s.name, `Admission ${s.admissionNo || DASH} · born ${fdate(s.dob)} · ${s.programName}`, `<a class="btn" href="${esc(ctx.href('/people'))}">All children</a>`)}
+  ctx.el.innerHTML = `${pageHead(s.name, `Admission ${s.admissionNo || DASH} · born ${fdate(s.dob)} · ${s.programName}`, `<a class="btn" href="${esc(ctx.href(`/print/emergency/${s.id}`))}">Emergency card</a><a class="btn" href="${esc(ctx.href('/people'))}">All children</a>`)}
     <div class="grid cols-2">
       <form class="card stack" id="pp-form" novalidate><h2>Class, level, bus stop and status</h2>
         <label class="field"><span class="lbl">Class</span><select name="programId">${options(openOnly(programs, s.programId).map((p) => ({ value: p.id, label: p.name })), s.programId)}</select></label>

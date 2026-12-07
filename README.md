@@ -82,6 +82,16 @@ scripts/      dev server, scan, domain sync, seed/first-run SQL generators, mock
   not hidden. Per class: children whose very next presentation is the same (a small-group lesson), and children with
   no progress recorded in an area for more than 14/30/60 days (default 30), measured from the latest record of each
   presentation (the only date the progress state keeps). "Record" opens the Progress tab's own form, pre-filled.
+- **Emergency card** (`src/ui/screens/emergency-card.js`; principal and the class's teachers, no photo): one A4 page per child with
+  class, date of birth, allergies and medical alerts (`api.health`), guardians and the family's pick-up list with tap-to-call
+  `tel:` numbers (no WhatsApp), and the bus stop. Bare print routes `#/print/emergency/:id` and `#/print/emergency-class/:programId`
+  (one card per active child, a page break between). Opened from the child page (principal) and the class register. Parents, drivers
+  and another class's teachers get "Not available". Read side only: no schema, command or RLS change.
+- **PTM prep sheet** (`src/ui/screens/ptm-prep.js`; principal and the class's teachers): from a booked slot on the PTM screen, one
+  printable page `#/print/ptm-prep/:studentId` with the last 60 days of observations (shared or staff-only, marked), what the child is
+  working on and what comes next per area (`api.learning.nextLessons(studentId)`, a read wrapper over `src/domain/next-lessons.js`),
+  attendance from the start of the current academic year (the data has no term dates), and health alerts. It shows staff-only notes,
+  so it is for the teacher, not the family.
 - **Photos**: one child per photo (the teacher ticks "only this child is in the frame"), only with photo consent
   (every guardian using the app agrees, per child, at sign-up or in Settings). The browser shrinks to 1024 px and
   re-saves as JPEG (`src/ui/photo-prep.js`), which drops EXIF/GPS, and refuses rather than uploads if it cannot decode.

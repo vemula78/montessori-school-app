@@ -41,6 +41,9 @@ const ROUTES = [
   { pattern: '/evaluations/signatures', roles: ['admin', 'teacher'], load: () => import('./screens/signatures.js') },
   { pattern: '/evaluations/promote', roles: ['admin'], load: () => import('./screens/promote-levels.js') },
   { pattern: '/evaluations/:id', roles: ['admin', 'teacher'], load: () => import('./screens/evaluations.js') },
+  { pattern: '/print/emergency/:id', roles: ['admin', 'teacher'], bare: true, load: () => import('./screens/emergency-card.js') },
+  { pattern: '/print/emergency-class/:programId', roles: ['admin', 'teacher'], bare: true, load: () => import('./screens/emergency-card.js') },
+  { pattern: '/print/ptm-prep/:id', roles: ['admin', 'teacher'], bare: true, load: () => import('./screens/ptm-prep.js') },
   { pattern: '/print/evaluation/:id', roles: ['admin', 'teacher', 'parent'], bare: true, load: () => import('./screens/evaluation-print.js') },
   {
     pattern: '/bus', roles: ['admin', 'driver', 'parent'],
