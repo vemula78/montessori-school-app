@@ -108,7 +108,7 @@ async function parentHome(ctx) {
         ${k.routeId ? '<a class="kpi" href="#/bus" style="text-decoration:none;color:inherit"><div class="v">Bus</div><div class="l">tracking</div></a>' : `<div class="kpi"><div class="v">${DASH}</div><div class="l">no bus</div></div>`}
       </div>
       ${month}
-      <div class="row"><a class="btn sm" href="#/care?student=${esc(k.id)}">Absences &amp; pick-up</a><a class="btn sm" href="#/medication">Medicines at school</a></div></div>`);
+      <div class="row"><a class="btn sm primary" href="#/today?student=${esc(k.id)}">Today at school</a><a class="btn sm" href="#/care?student=${esc(k.id)}">Absences &amp; pick-up</a><a class="btn sm" href="#/medication">Medicines at school</a></div></div>`);
   }
   return `
     ${urgent.map((n) => `<a class="urgent-note" href="#/notices/${esc(n.id)}"><strong>Urgent:</strong> ${esc(n.title)} <span class="open">Read now &rarr;</span></a>`).join('')}

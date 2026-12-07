@@ -1,6 +1,6 @@
 // Daily diary: teachers add meals / sleep / health / activity; parents read their own child's day.
 // Observations moved to Learning (staff-only until shared). Old diary entries of type 'observation' are still shown.
-import { todayISO, addDays, isISODate, nowHHMM, tsToMs } from '../../domain/dates.js';
+import { todayISO, addDays, isISODate, nowHHMM, tsToMs, dayOfWeek } from '../../domain/dates.js';
 import { esc, notifyQuota, empty, pageHead, fdate, ftime, fdatetime, fullName, options, formModal, openModal, attempt, toast, badge, DASH } from '../components.js';
 import { loadAlerts, alertsUnavailable, healthBadge, wireHealthBadges } from '../health-alerts.js';
 
@@ -20,7 +20,7 @@ const CHANGE_WINDOW_MS = 24 * 3600_000; // as the domain allows (DIARY_CHANGE_WI
 const NEEDS = [['lunch', 'Lunch'], ['sleep', 'Nap'], ['snack', 'Snack']];
 const mealNow = () => (nowHHMM() >= '11:00' ? 'lunch' : 'snack');
 
-function entryHtml(e, actions = '') {
+export function entryBody(e) {
   const d = e.data || {};
   let body = '';
   switch (e.type) {
@@ -32,6 +32,11 @@ function entryHtml(e, actions = '') {
     case 'needs': body = `<strong>Please send to school:</strong> ${esc(needsText(d))}`; break;
     default: body = `<strong>Activity</strong> &mdash; ${esc(d.text || DASH)}`;
   }
+  return body;
+}
+
+function entryHtml(e, actions = '') {
+  const body = entryBody(e);
   return `<div class="diary-entry ${esc(e.type)}">${body}<div><small>${esc(TYPES[e.type] || e.type)} &middot; ${ftime(e.createdAt)}${e.correctedAt ? ' &middot; corrected' : ''}</small></div>${actions}</div>`;
 }
 
@@ -263,6 +268,34 @@ async function staffView(ctx) {
   });
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const mondayOf = (date) => addDays(date, -((dayOfWeek(date) + 6) % 7)); // a Sunday belongs to the week that ended on it
+
+/** "This week": Monday to Saturday of the week holding `date`, each day's entries in one line each, linking to that day's Today page. */
+async function weekView(ctx, kid, kids, date, today) {
+  const monday = mondayOf(date);
+  const days = Array.from({ length: 6 }, (_, i) => addDays(monday, i));
+  const rows = await Promise.all(days.map(async (d) => {
+    if (d > today) return { d, future: true };
+    try { return { d, entries: (await ctx.api.diary.forStudentDate(kid.id, d)).slice().sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1)) }; } catch (e) { console.error(e); return { d, failed: true }; }
+  }));
+  const dayHtml = (r) => `<li><div class="row between"><div class="item-title">${esc(WEEKDAYS[dayOfWeek(r.d)])} ${fdate(r.d)}</div><a class="btn sm" href="#/today?student=${esc(kid.id)}&amp;date=${esc(r.d)}">Open the day</a></div>
+    ${r.future ? '<small class="muted">Not yet</small>' : r.failed ? '<small class="muted">This day could not be loaded just now.</small>'
+      : r.entries.length ? `<ul class="week-entries">${r.entries.map((e) => `<li>${entryBody(e)} <small>&middot; ${ftime(e.createdAt)}</small></li>`).join('')}</ul>` : '<small class="muted">No entries</small>'}</li>`;
+  ctx.el.innerHTML = `${pageHead('Daily diary', fullName(kid))}
+    ${kids.length > 1 ? `<div class="seg" role="tablist" style="margin-bottom:10px">${kids.map((k) => `<button role="tab" aria-pressed="${k.id === kid.id}" data-kid="${esc(k.id)}">${esc(k.firstName)}</button>`).join('')}</div>` : ''}
+    <div class="seg" role="tablist" style="margin-bottom:10px"><button role="tab" aria-pressed="false" id="d-day">One day</button><button role="tab" aria-pressed="true">This week</button></div>
+    <div class="row" style="margin-bottom:12px">
+      <button class="btn sm" id="d-prev" aria-label="Previous week">&larr;</button><span class="muted">${fdate(monday)} to ${fdate(days[5])}</span>
+      <button class="btn sm" id="d-next" aria-label="Next week" ${addDays(monday, 7) > today ? 'disabled' : ''}>&rarr;</button></div>
+    <ul class="list">${rows.map(dayHtml).join('')}</ul>`;
+  const go = (patch) => ctx.setQuery({ student: kid.id, date: monday, view: 'week', ...patch });
+  ctx.el.querySelectorAll('[data-kid]').forEach((b) => b.addEventListener('click', () => go({ student: b.dataset.kid })));
+  ctx.el.querySelector('#d-prev').addEventListener('click', () => go({ date: addDays(monday, -7) }));
+  ctx.el.querySelector('#d-next').addEventListener('click', () => go({ date: addDays(monday, 7) }));
+  ctx.el.querySelector('#d-day').addEventListener('click', () => ctx.setQuery({ student: kid.id, date: date > today ? today : date }));
+}
+
 async function parentView(ctx) {
   const { api, persona, query } = ctx;
   const kids = (await api.people.childrenOf(persona.guardianId)).filter((k) => k.status === 'active'); // children who left have no diary access
@@ -270,10 +303,12 @@ async function parentView(ctx) {
   const kid = kids.find((k) => k.id === query.student) || kids[0];
   const today = todayISO();
   const date = isISODate(query.date) ? query.date : today;
+  if (query.view === 'week') return weekView(ctx, kid, kids, date, today);
   const entries = (await api.diary.forStudentDate(kid.id, date)).slice().sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
   const dayOff = entries.length ? '' : await dayOffNote(ctx, date, kid.programId);
   ctx.el.innerHTML = `${pageHead('Daily diary', fullName(kid))}
     ${kids.length > 1 ? `<div class="seg" role="tablist" style="margin-bottom:10px">${kids.map((k) => `<button role="tab" aria-pressed="${k.id === kid.id}" data-kid="${esc(k.id)}">${esc(k.firstName)}</button>`).join('')}</div>` : ''}
+    <div class="seg" role="tablist" style="margin-bottom:10px"><button role="tab" aria-pressed="true">One day</button><button role="tab" aria-pressed="false" id="d-week">This week</button></div>
     <div class="row" style="margin-bottom:12px">
       <button class="btn sm" id="d-prev" aria-label="Previous day">&larr;</button><input type="date" id="d-date" value="${esc(date)}" style="width:auto" aria-label="Date"><button class="btn sm" id="d-next" aria-label="Next day">&rarr;</button>
       <span class="muted">${fdate(date)}</span></div>
@@ -283,6 +318,7 @@ async function parentView(ctx) {
   ctx.el.querySelector('#d-date').addEventListener('change', (e) => e.target.value && go({ date: e.target.value }));
   ctx.el.querySelector('#d-prev').addEventListener('click', () => go({ date: addDays(date, -1) }));
   ctx.el.querySelector('#d-next').addEventListener('click', () => go({ date: addDays(date, 1) }));
+  ctx.el.querySelector('#d-week').addEventListener('click', () => go({ view: 'week' }));
   wireLastWork(ctx, date, kid.programId, go);
   ctx.el.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-ack]');

@@ -378,6 +378,8 @@ tr.row-mute td { color: var(--ink-soft); text-decoration: line-through; }
 .timeline li.nearing::before { background: var(--sun-deep); }
 .timeline li.absent::before, .timeline li.alert::before { background: var(--berry); }
 .timeline .t { font-size: .78rem; color: var(--ink-soft); font-weight: 800; }
+.week-entries { margin: 4px 0 0; padding-left: 18px; }
+.week-entries li { padding: 2px 0; }
 
 /* ---- map ---- */
 .map { height: 320px; border-radius: var(--radius); border: 1px solid var(--line); overflow: hidden; background: var(--line); position: relative; z-index: 1; }

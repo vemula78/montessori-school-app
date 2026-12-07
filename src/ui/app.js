@@ -35,6 +35,7 @@ const ROUTES = [
   { pattern: '/learning', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/learning.js') },
   { pattern: '/pickup', roles: ['admin', 'teacher'], load: () => import('./screens/pickup.js') },
   { pattern: '/care', roles: ['parent'], load: () => import('./screens/care.js') },
+  { pattern: '/today', roles: ['parent'], load: () => import('./screens/today.js') },
   { pattern: '/print/report/:id', roles: ['admin', 'teacher', 'parent'], bare: true, load: () => import('./screens/report-print.js') },
   // annual Progress Report (signatures and promote before :id)
   { pattern: '/evaluations', roles: ['admin', 'teacher'], load: () => import('./screens/evaluations.js') },

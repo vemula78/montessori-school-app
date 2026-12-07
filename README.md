@@ -351,6 +351,17 @@ earlier data in `history`, a removal deletes the row). `observations.remove` and
 The three tables read like the diary (RLS below); retention deletes them under the attendance period after a child
 leaves; the family export includes them; a guardian's erasure blanks the absence reasons they wrote.
 
+### Parent "Today at school" and the diary's "This week" (Phase 5, no schema)
+
+`#/today?student=&date=` (parents only; the route table excludes everyone else and the screen refuses staff) gathers one
+child's day into a single timeline from reads the parent already has: the register (or the absence they reported), the
+diary including "please send" with its status, shared observations (photos only through `api.photos.blob` and only while
+`photos.consentStatus` allows), the pick-up log, today's bus events, medicine doses and notices sent that day. A date
+picker goes back (never forward), a switcher covers siblings, a student id that is not the family's falls back to their
+first child, and a failing source is named in a quiet note while the rest is shown. The parent diary gains a "This week"
+view (`#/diary?view=week`): Monday to Saturday of the chosen week, one line per entry, each day linking to its Today page.
+Tests: `tests/w5-ui.test.mjs`.
+
 ### Access model (RLS)
 
 `anon`: nothing. `authenticated`: SELECT only, by role — admin all; accountant all but health notes; teacher own
