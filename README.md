@@ -92,6 +92,22 @@ scripts/      dev server, scan, domain sync, seed/first-run SQL generators, mock
   working on and what comes next per area (`api.learning.nextLessons(studentId)`, a read wrapper over `src/domain/next-lessons.js`),
   attendance from the start of the current academic year (the data has no term dates), and health alerts. It shows staff-only notes,
   so it is for the teacher, not the family.
+- **Termly report drafts** (report editor > "Draft from observations", draft reports only, principal and the child's teachers): a
+  starting text per area from `src/domain/report-drafts.js` (pure) through the read-only `api.learning.reportDraft(reportId)`. It
+  uses only the records: the report's frozen progress lines (introduced or mastered inside the term, practising as of the term end;
+  presentation names copied) and the child's observations dated inside the term, shared and staff-only (at most 3 quoted per area,
+  newest first, cut at 200 characters). An area with no record gets no draft; Overall gets the counts. The editor fills empty boxes,
+  asks before replacing typed text, and saves nothing: the teacher edits, then presses Save text. Text goes in through
+  `textarea.value` only. In the real app the staff snapshot holds observations of the last 120 days, so a longer term drafts from
+  those only.
+- **Paper register** (`src/ui/screens/register-print.js`; principal and the class's teachers): for when the network is down. From
+  the register, "Print blank register" (`#/print/register/:programId?kind=month&month=YYYY-MM`, A4 landscape: active children down
+  the side, the month's working days across, asked of `api.calendar.isWorkingDay` day by day, so weekly offs and the programme's
+  holidays are left out and a working Saturday is in) and "Print today's list" (`?kind=today`, A4: arrival, departure and
+  collected-by columns to fill in by hand). Parents, drivers and another class's teachers get "Not available".
+- **"Please send" answers** (diary): the parent's "I will send it" is a promise, not a receipt. Staff read "Parent says they will
+  send it" (or "Parent has not answered yet"), on the entry and in a class list of the last 7 days of requests at the top of the
+  diary; the parent reads "You said you will send it". There is no "received" step (it would need a new command and column).
 - **Photos**: one child per photo (the teacher ticks "only this child is in the frame"), only with photo consent
   (every guardian using the app agrees, per child, at sign-up or in Settings). The browser shrinks to 1024 px and
   re-saves as JPEG (`src/ui/photo-prep.js`), which drops EXIF/GPS, and refuses rather than uploads if it cannot decode.

@@ -24,3 +24,8 @@ tr, .card { break-inside: avoid; }
 .evr-head { break-after: avoid; }
 .evr-note { break-before: avoid; }
 .evr + .evr { break-before: page; } /* emergency cards of a whole class: one card per page */
+/* paper register (screens/register-print.js sets the A4 page, landscape for the month): black boxes, a row never split */
+.reg { border: 0 !important; max-width: none !important; padding: 0 !important; border-radius: 0 !important; background: #fff; color: #000; overflow: visible !important; }
+.reg .stamp { border-color: #000; color: #000; background: transparent; }
+.reg-t th, .reg-t td { border-color: #000; color: #000; }
+.reg-t thead { display: table-header-group; }

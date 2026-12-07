@@ -255,7 +255,7 @@ test('#83 a toilet entry and a "please send" request: the family sees both, answ
   assert.equal(await submitModal(d, [['type', 'needs'], ['items', 'spareClothes'], ['items', 'wipes'], ['note', '']]), '');
   const need = (await api.diary.forStudentDate('stu-03', date)).find((e) => e.type === 'needs');
   assert.deepEqual(need.data.items, ['spareClothes', 'wipes']);
-  assert.match(await draw(api, TODDLER_TEACHER, Diary, { date }), /Family has not answered yet/);
+  assert.match(await draw(api, TODDLER_TEACHER, Diary, { date }), /Parent has not answered yet/);
   // the parent's home and diary
   assert.match(await draw(api, TODDLER_PARENT, Home), /Please send to school for Aarav:<\/strong> spare clothes, wipes/);
   const pctx = mkCtx(api, TODDLER_PARENT, { student: 'stu-03', date });
@@ -268,7 +268,7 @@ test('#83 a toilet entry and a "please send" request: the family sees both, answ
   assert.ok((await api.diary.forStudentDate('stu-03', date)).find((e) => e.id === need.id).ackAt);
   assert.match(await draw(api, TODDLER_PARENT, Diary, { student: 'stu-03', date }), /You said you will send it/);
   assert.doesNotMatch(await draw(api, TODDLER_PARENT, Home), /Please send to school for Aarav/);
-  assert.match(await draw(api, TODDLER_TEACHER, Diary, { date }), /Family will send it/);
+  assert.match(await draw(api, TODDLER_TEACHER, Diary, { date }), /Parent says they will send it/);
 });
 
 // ---------------------------------------------------------------- #12 / #84 notice files, correction, withdrawal

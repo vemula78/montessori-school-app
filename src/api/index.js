@@ -34,6 +34,7 @@ import { listObservations, learnerVisible } from '../domain/observations.js';
 import { progressState, progressHistory } from '../domain/progress.js';
 import { nextLessonsForChild, nextLessonsForClass } from '../domain/next-lessons.js';
 import { listReports, getReport } from '../domain/reports.js';
+import { reportDraft } from '../domain/report-drafts.js';
 import { photoView } from '../domain/photos.js';
 import { retentionPlan } from '../domain/retention.js';
 import { createDemoPhotos } from './demo-photos.js';
@@ -750,6 +751,17 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       const d = db();
       const students = d.students.filter(s => s.programId === programId && s.status === 'active');
       return nextLessonsForClass({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { programId }), students, today: today(), notSeenDays });
+    }),
+    /**
+     * reportDraft(reportId) → {narratives:{overall, practicalLife, …}, used:{progress, observations}}: a starting text per area
+     * of a DRAFT termly report from the report's progress lines and the child's observations in the term (shared and
+     * staff-only). Writes nothing; the editor fills empty boxes and asks before replacing text.
+     */
+    reportDraft: op((reportId) => {
+      const p = allow('admin', 'teacher'); const d = db();
+      const r = getReport(d, p, reportId);
+      if (r.status !== 'draft') throw new ApiError('VALIDATION', 'Only a draft report can be drafted from observations');
+      return reportDraft({ report: r, student: byId(d.students, r.studentId), observations: listObservations(d, p, { studentId: r.studentId, from: r.fromDate, to: r.toDate }) });
     }),
   };
 

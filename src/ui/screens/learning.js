@@ -360,6 +360,40 @@ async function reportsTab(ctx, host, { programId, students }) {
   });
 }
 
+/**
+ * What the editor does with a draft: fill = areas whose box is empty and the draft has text; conflicts = areas whose box
+ * already has text that differs from the draft (replaced only when the teacher confirms). current/draft: {key: text}.
+ */
+export function draftPlan(current = {}, draft = {}) {
+  const fill = [], conflicts = [];
+  for (const [k, t] of Object.entries(draft)) {
+    if (!t) continue;
+    const cur = String(current[k] ?? '').trim();
+    if (!cur) fill.push(k);
+    else if (cur !== t) conflicts.push(k);
+  }
+  return { fill, conflicts };
+}
+
+/**
+ * "Draft from observations": empty boxes are filled; a box with other text is replaced only after the teacher confirms.
+ * Nothing is saved or submitted here (the teacher edits, then presses Save text). Text goes in through .value only.
+ */
+export async function draftIntoEditor(ctx, host, reportId) {
+  const res = await attempt(() => ctx.api.learning.reportDraft(reportId));
+  if (!res.ok) return null;
+  const draft = res.value.narratives;
+  const box = (k) => host.querySelector(`[data-narr="${k}"]`);
+  const keys = ['overall', ...AREA_KEYS];
+  const { fill, conflicts } = draftPlan(Object.fromEntries(keys.map((k) => [k, box(k)?.value || ''])), draft);
+  let replace = [];
+  if (conflicts.length && await confirmDialog('Replace your text?', `You have already written ${conflicts.map((k) => NARRATIVE_LABEL[k]).join(', ')}. Replace it with the draft? Choose Cancel to keep your text and fill only the empty boxes.`, { okLabel: 'Replace', kind: 'danger' })) replace = conflicts;
+  for (const k of [...fill, ...replace]) { const t = box(k); if (t) t.value = draft[k]; }
+  const n = fill.length + replace.length;
+  ctx.toast(n ? `Draft added to ${n} box${n === 1 ? '' : 'es'}. Read it, edit it, then press Save text.` : 'Nothing to add: no progress or observations in this term, or the boxes already hold your text.');
+  return { filled: fill, replaced: replace, kept: conflicts.filter((k) => !replace.includes(k)) };
+}
+
 async function reportEditor(ctx, host, id, { programId, students }) {
   const { api, persona } = ctx;
   const r = await api.reports.get(id).catch((e) => { if (e && (e.code === 'NOT_FOUND' || e.code === 'NOT_ALLOWED')) return null; throw e; });
@@ -377,7 +411,7 @@ async function reportEditor(ctx, host, id, { programId, students }) {
     <div class="card stack"><h3>What parents will read</h3>
       ${['overall', ...AREA_KEYS].map((k) => `<div><label class="field" style="margin:0"><span class="lbl">${esc(NARRATIVE_LABEL[k])}</span><textarea data-narr="${esc(k)}" maxlength="4000"${locked ? ' disabled' : ''}>${esc(r.narratives?.[k] || '')}</textarea></label>
         ${k !== 'overall' ? `<small>${byArea(k).length ? byArea(k).map((x) => `${esc(x.name)}: ${esc(STATUS_LABEL[x.status] || x.status)}`).join(' &middot; ') : 'No progress recorded in this area.'}</small>` : ''}</div>`).join('')}
-      ${locked ? '' : '<div class="row"><button class="btn" id="rp-save">Save text</button></div>'}</div>
+      ${locked ? '' : `<div class="row"><button class="btn" id="rp-save">Save text</button>${r.status === 'draft' ? '<button class="btn" id="rp-draft">Draft from observations</button><small class="muted">Fills empty boxes from this term&rsquo;s progress and observations (shared and staff-only). Nothing is saved until you press Save text.</small>' : ''}</div>`}</div>
     <div class="card stack"><h3>Observations included (${esc(r.observations.length)})</h3>
       ${r.observations.length ? `<ul class="list">${r.observations.map((o) => `<li><small>${fdate(o.date)} &middot; ${esc(AREA_LABEL[o.area] || o.area)}</small><div>${esc(o.text)}</div></li>`).join('')}</ul>` : '<p class="muted" style="margin:0">None. Only observations shared with the family, dated inside the term, are included.</p>'}</div>
     <div class="row">
@@ -389,6 +423,7 @@ async function reportEditor(ctx, host, id, { programId, students }) {
   const narratives = () => Object.fromEntries([...host.querySelectorAll('[data-narr]')].map((t) => [t.dataset.narr, t.value]));
   const act = async (fn, msg) => { if ((await attempt(fn, msg)).ok) ctx.rerender(); };
   host.querySelector('#rp-save')?.addEventListener('click', () => act(() => api.reports.saveNarratives(r.id, { narratives: narratives(), revision: r.revision }), 'Saved'));
+  host.querySelector('#rp-draft')?.addEventListener('click', () => draftIntoEditor(ctx, host, r.id));
   host.querySelector('#rp-refresh')?.addEventListener('click', async () => {
     if (await confirmDialog('Refresh from current records', 'Take the latest progress and shared observations for this term? Your text is kept and the report goes back to draft.', { okLabel: 'Refresh' })) {
       await act(() => api.reports.generate({ studentId: r.studentId, academicYearId: r.academicYearId, termName: r.termName, fromDate: r.fromDate, toDate: r.toDate }), 'Refreshed');

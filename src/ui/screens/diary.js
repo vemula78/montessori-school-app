@@ -35,8 +35,24 @@ function entryHtml(e, actions = '') {
   return `<div class="diary-entry ${esc(e.type)}">${body}<div><small>${esc(TYPES[e.type] || e.type)} &middot; ${ftime(e.createdAt)}${e.correctedAt ? ' &middot; corrected' : ''}</small></div>${actions}</div>`;
 }
 
-/** Staff see whether the family has answered a "please send" request. */
-const needsStatus = (e) => `<div>${e.ackAt ? badge(`Family will send it (${fdatetime(e.ackAt)})`, 'ok') : badge('Family has not answered yet', 'warn')}</div>`;
+/** Staff see whether the family has answered a "please send" request. The parent's answer is a promise, not a receipt:
+ *  nothing in the app records that the item arrived, so the wording never says "received". */
+export const needsStatusText = (e) => (e.ackAt ? `Parent says they will send it (${fdatetime(e.ackAt)})` : 'Parent has not answered yet');
+const needsStatus = (e) => `<div>${badge(needsStatusText(e), e.ackAt ? 'info' : 'warn')}</div>`;
+const PLEASE_SEND_DAYS = 7; // as the parent's home page: requests of the last week
+
+/** The class's "please send" requests of the last week, newest first, with the parent's answer (staff only). */
+async function pleaseSendCard(ctx, programId, students, today) {
+  const days = Array.from({ length: PLEASE_SEND_DAYS }, (_, i) => addDays(today, -i));
+  let rows = [];
+  try { rows = (await Promise.all(days.map((d) => ctx.api.diary.forProgramDate(programId, d)))).flat().filter((e) => e.type === 'needs'); } catch { return ''; }
+  if (!rows.length) return '';
+  const names = new Map(students.map((s) => [s.id, fullName(s)]));
+  rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.createdAt < b.createdAt ? 1 : -1));
+  return `<div class="card stack" style="margin-bottom:12px" id="d-send"><h2 style="margin:0">Please send: requests of the last ${esc(PLEASE_SEND_DAYS)} days</h2>
+    <small class="muted">A parent&rsquo;s answer means they said they will send it. The app does not record that it arrived: check the child&rsquo;s bag.</small>
+    <ul class="list">${rows.map((e) => `<li><div class="row between"><div><div class="item-title">${esc(names.get(e.studentId) || DASH)}</div><small>${fdate(e.date)} &middot; ${esc(needsText(e.data || {}))}</small></div>${badge(needsStatusText(e), e.ackAt ? 'info' : 'warn')}</div></li>`).join('')}</ul></div>`;
+}
 /** The parent's answer to a "please send" request: one tap, once. */
 const needsAnswer = (e) => (e.type !== 'needs' ? '' : e.ackAt ? `<div>${badge(`You said you will send it (${fdatetime(e.ackAt)})`, 'ok')}</div>`
   : `<div class="row" style="margin-top:6px"><button class="btn sm primary" data-ack="${esc(e.id)}">I will send it</button></div>`);
@@ -184,6 +200,7 @@ async function staffView(ctx) {
   const entries = await api.diary.forProgramDate(programId, date);
   const dayOff = await dayOffNote(ctx, date, programId);
   const alerts = await loadAlerts(api, programId);
+  const sendCard = await pleaseSendCard(ctx, programId, students, today);
   const progName = progs.find((p) => p.id === programId).name;
   const toddler = new Set(students.filter((s) => isToddler(s, progName)).map((s) => s.id));
   // who still needs a lunch, nap or snack entry: the children marked present or late
@@ -205,7 +222,7 @@ async function staffView(ctx) {
       <button class="btn sm" id="d-prev" aria-label="Previous day"${earliest && date <= earliest ? ' disabled' : ''}>&larr;</button><input type="date" id="d-date" value="${esc(date)}" max="${esc(today)}"${earliest ? ` min="${esc(earliest)}"` : ''} style="width:auto" aria-label="Date"><button class="btn sm" id="d-next" aria-label="Next day"${date >= today ? ' disabled' : ''}>&rarr;</button>
       <span class="muted">${fdate(date)}</span>${students.length ? '<button class="btn sm primary" id="d-class">Whole class</button>' : ''}</div>
     ${earliest && date < earliest ? `<div class="banner warn"><strong>Older days are not loaded in the app.</strong> Entries of ${fdate(date)} are kept and are in the data export.</div>` : ''}
-    ${dayOff}${alertsUnavailable(alerts)}${summary}
+    ${dayOff}${alertsUnavailable(alerts)}${sendCard}${summary}
     <div class="stack">${students.length ? (shown.length ? shown.map((s) => {
       const mine = entries.filter((e) => e.studentId === s.id);
       return `<div class="card stack"><div class="row between"><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(s.id))}</div><button class="btn sm primary" data-add="${esc(s.id)}">Add entry</button></div>
@@ -261,7 +278,7 @@ async function parentView(ctx) {
     const b = e.target.closest('[data-ack]');
     if (!b) return;
     b.disabled = true; // a double tap answers once
-    if ((await attempt(() => api.diary.acknowledge(b.dataset.ack), 'The teacher can see you will send it')).ok) ctx.rerender(); else b.disabled = false;
+    if ((await attempt(() => api.diary.acknowledge(b.dataset.ack), 'The teacher can see you said you will send it')).ok) ctx.rerender(); else b.disabled = false;
   });
   // read receipts after the day is on screen, all in one call; not critical, but a full store must still raise the warning
   const unread = entries.filter((e) => !e.parentReadAt).map((e) => e.id);

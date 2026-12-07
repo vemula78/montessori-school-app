@@ -597,3 +597,17 @@ dd { overflow-wrap: anywhere; }
 .evr-foot { margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--ink); text-align: center; font-size: .76rem; }
 .evr-demo { font-size: .72rem; text-align: center; margin: 8px 0 0; }
 @media (max-width: 480px) { .evr { padding: 12px; } .evr-sign { gap: 6px; font-size: .7rem; } }
+/* paper register (screens/register-print.js): blank boxes to fill in by hand */
+.reg { background: var(--paper); color: var(--ink); max-width: 1120px; margin: 0 auto; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
+.reg-today { max-width: 794px; }
+.reg .stamp { display: block; width: fit-content; margin: 0 auto 8px; border: 3px solid var(--berry); color: var(--berry); font-weight: 900; padding: 4px 10px; border-radius: 8px; font-size: .78rem; }
+.reg-head { text-align: center; margin-bottom: 10px; }
+.reg-school { font-family: var(--font-display); font-size: 1.1rem; }
+.reg-title { font-weight: 900; letter-spacing: .08em; }
+.reg-t { width: 100%; min-width: 0; border-collapse: collapse; font-size: .8rem; }
+.reg-t th, .reg-t td { border: 1px solid var(--ink); padding: 3px 4px; background: transparent; color: var(--ink); text-transform: none; letter-spacing: 0; font-size: inherit; }
+.reg-t .reg-name { text-align: left; white-space: nowrap; }
+.reg-t .reg-day { text-align: center; padding: 2px; }
+.reg-today .reg-box { height: 28px; min-width: 90px; }
+.reg-month .reg-box { height: 22px; min-width: 18px; }
+.reg-note { font-size: .76rem; margin: 8px 0 0; }
