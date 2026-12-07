@@ -8,7 +8,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PERMISSIONS, MATRIX_ACTORS, FIXTURE, CARE_TABLES, V5_TABLES, V7_TABLES } from '../src/domain/permissions.js';
+import { PERMISSIONS, MATRIX_ACTORS, FIXTURE, CARE_TABLES, V5_TABLES, V7_TABLES, V9_TABLES } from '../src/domain/permissions.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const target = join(root, 'supabase/tests/permissions.test.sql');
@@ -47,6 +47,9 @@ values ('00000000-0000-0000-0000-000000000000', ${q(nc.userId)}, 'authenticated'
   }
   for (const [c, rows] of Object.entries(FIXTURE.v7)) {
     for (const r of rows) lines.push(`insert into public.${V7_TABLES[c]} (id, doc) values (${q(r.id)}, ${q(JSON.stringify(r))}::jsonb) on conflict (id) do nothing;`);
+  }
+  for (const [c, rows] of Object.entries(FIXTURE.v9)) {
+    for (const r of rows) lines.push(`insert into public.${V9_TABLES[c]} (id, doc) values (${q(r.id)}, ${q(JSON.stringify(r))}::jsonb) on conflict (id) do nothing;`);
   }
   for (const a of actors) {
     const x = MATRIX_ACTORS[a];

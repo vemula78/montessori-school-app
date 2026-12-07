@@ -53,6 +53,10 @@ export function guardianExport(db, guardianId, { full = false, photoOk = () => f
     // schema v7: the medicines the family authorised and every dose recorded (parents see the full log in the app too)
     medicinesAuthorised: (db.medAuthorisations || []).filter(mine),
     medicineDoses: (db.medDoses || []).filter(mine),
+    // schema v9: incident reports shared with the family (the principal's export: every report), and the family's answers
+    // to permission slips / RSVPs with the request each answers
+    incidentReports: (db.incidents || []).filter(r => mine(r) && (full || r.sharedAt)),
+    permissionSlipAnswers: (db.slipReplies || []).filter(mine).map(r => { const s = byId(db.slips || [], r.slipId); return { ...r, request: s ? { title: s.title, kind: s.kind, eventDate: s.eventDate, replyBy: s.replyBy } : null }; }),
     meetingBookings: (db.ptmSlots || []).filter(x => x.booking && ids.has(x.booking.studentId)).map(x => ({ slotId: x.id, eventId: x.eventId, date: x.date, start: x.start, end: x.end, studentId: x.booking.studentId, bookedAt: x.booking.bookedAt })),
     ...(full ? {} : { learningNote: 'Notes the teacher has not shared, progress records and draft reports (termly and annual) are given by the principal on a written request.' }),
     consents: (db.consents || []).filter(c => c.guardianId === guardianId),

@@ -6,7 +6,8 @@
 // Entry shape:
 //   slice      which revision-guarded slice the command writes ('ledger'|'messaging'|'calendar'|'transport'|
 //              'classroom'|'people'|'account'|'settlement'|'export'|'erasure'|'learning'|'retention'|'rights'|'care'|'setup'|'hr'|
-//              'evaluations'|'signatures'|'health'|'medication'|'staffDocs'|'admissions'|'inventory'); the server
+//              'evaluations'|'signatures'|'health'|'medication'|'staffDocs'|'admissions'|'inventory'|'incidents'|'slips'|'menu'|
+//              'staffAttendance'); the server
 //              loads that slice's collections.
 //   authorize(p, db, args)   throws DomainError NOT_ALLOWED / NOT_FOUND; p = persona (see personaFor)
 //   run(db, args, ctx, p)    mutates db and returns the api result (same shape in both modes)
@@ -59,6 +60,11 @@ import * as MD from './medication.js';
 import * as SD from './staff-docs.js';
 import * as AM from './admissions.js';
 import * as INV from './inventory.js';
+import * as INC from './incidents.js';
+import * as SL from './slips.js';
+import * as MN from './menu.js';
+import * as SA from './staff-attendance.js';
+import { nowHHMM } from './dates.js';
 
 export const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver', parent: 'Parent' };
 export const STAFF_SEES_ALL = ['admin', 'accountant'];
@@ -66,9 +72,10 @@ export const STAFF_ROLES = ['admin', 'teacher', 'accountant', 'driver'];
 export const CONSENT_PURPOSES = ['app_account', 'push', 'bus_live', 'photos'];
 // v2 (Phase 3): the photos purpose and the retention section of the notice. v3 (wave 2): absences and pick-up, health
 // alerts, progress reports and signatures, UPI reports, meeting bookings, notice files, the service providers, the sign-in
-// log and the school's privacy contact. v4 (batch 2): medicines authorised at school and the doses given. Must equal PRIVACY_VERSION (src/ui/privacy.js) and app.consent_version() (latest
+// log and the school's privacy contact. v4 (batch 2): medicines authorised at school and the doses given. v5 (Phase 5): incident and
+// accident reports and permission slips / RSVP answers. Must equal PRIVACY_VERSION (src/ui/privacy.js) and app.consent_version() (latest
 // migration defining it; that migration also refreshes photo_consent_flags).
-export const CONSENT_VERSION = 'v4';
+export const CONSENT_VERSION = 'v5';
 export const MAX_INVITE_FAILURES = 5; // wrong dates of birth per invite code, across all accounts
 export const ERASED_MESSAGE = '[message erased at the guardian\'s request]';
 
@@ -662,6 +669,67 @@ export const COMMANDS = {
     run: (db, [a], ctx) => INV.recordMovement(db, a || {}, ctx),
   },
 
+  // ---- Phase 5 (schema v9). Incident reports (slice 'incidents'; src/domain/incidents.js): a teacher (a child of their
+  // programme) or the principal records; the principal reviews; a parent of the child acknowledges a shared report.
+  'incidents.record': {
+    slice: 'incidents', authorize: (p, db, [a]) => { allow(p, 'admin', 'teacher'); mustSee(p, db, a && a.studentId); },
+    run: (db, [a], ctx, p) => INC.recordIncident(db, a || {}, ctx, p.staffId),
+  },
+  'incidents.review': {
+    slice: 'incidents', authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'incidents', id, 'Report'); },
+    run: (db, [id, a], ctx, p) => INC.reviewIncident(db, id, a || {}, ctx, p.staffId),
+  },
+  'incidents.acknowledge': {
+    slice: 'incidents',
+    authorize(p, db, [id]) {
+      allow(p, 'parent');
+      const r = careRow(db, 'incidents', id, 'Report');
+      if (!r.sharedAt || !p.studentIds.includes(r.studentId)) fail('NOT_FOUND', 'Report not found');
+    },
+    run: (db, [id, a], ctx, p) => INC.acknowledgeIncident(db, id, a || {}, ctx, p.guardianId),
+  },
+
+  // ---- permission slips and RSVP (slice 'slips'; src/domain/slips.js): the principal any audience, a teacher their own
+  // programmes; a parent answers for their own children the request goes to
+  'slips.create': {
+    slice: 'slips', authorize: p => allow(p, 'admin', 'teacher'),
+    run: (db, [a], ctx, p) => SL.createSlip(db, a || {}, ctx, p.role === 'teacher' ? p.programIds : null),
+  },
+  'slips.close': {
+    slice: 'slips',
+    authorize(p, db, [id]) {
+      allow(p, 'admin', 'teacher');
+      const s = careRow(db, 'slips', id, 'Request');
+      if (p.role === 'teacher' && s.createdBy !== p.staffId) deny('Only the principal or the teacher who asked can close it');
+    },
+    run: (db, [id], ctx) => SL.closeSlip(db, id, ctx),
+  },
+  'slips.reply': {
+    slice: 'slips',
+    authorize(p, db, [a]) {
+      allow(p, 'parent'); mustSee(p, db, a && a.studentId);
+      const s = careRow(db, 'slips', a && a.slipId, 'Request');
+      if (!SL.slipTargets(s, byId(db.students, a.studentId))) fail('NOT_FOUND', 'Request not found');
+    },
+    run: (db, [a], ctx, p) => SL.replySlip(db, a || {}, ctx, p.guardianId),
+  },
+
+  // ---- weekly menu (slice 'menu'; src/domain/menu.js): the principal
+  'menu.saveWeek': { slice: 'menu', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => MN.saveWeek(db, a || {}, ctx) },
+
+  // ---- staff attendance and cover (slice 'staffAttendance'; src/domain/staff-attendance.js): the principal marks and
+  // corrects; every staff member checks themself in for today; the principal assigns cover
+  'staffAttendance.mark': { slice: 'staffAttendance', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SA.markStaff(db, a || {}, ctx) },
+  'staffAttendance.checkIn': {
+    slice: 'staffAttendance', authorize: p => allow(p, 'admin', 'teacher', 'accountant', 'driver'),
+    run: (db, [a], ctx, p) => SA.checkIn(db, a || {}, ctx, p.staffId, nowHHMM(new Date(tsToMs(ctx.now)))),
+  },
+  'cover.assign': { slice: 'staffAttendance', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SA.assignCover(db, a || {}, ctx) },
+  'cover.cancel': {
+    slice: 'staffAttendance', authorize: (p, db, [id]) => { allow(p, 'admin'); careRow(db, 'coverAssignments', id, 'Cover'); },
+    run: (db, [id], ctx) => SA.cancelCover(db, id, ctx),
+  },
+
   // ---- health (slice 'health'; src/domain/health.js): allergies and medical alerts, set by the principal or a parent
   /** set({studentId, allergies?, medical?, notes?}) → {studentId, name, allergies, medical, notes, updatedAt, updatedByRole}. */
   'health.set': {
@@ -772,17 +840,22 @@ export const COMMANDS = {
       }
       let leaveReasons = 0;
       for (const r of db.leaveRequests || []) if (r.guardianId === g.id && r.reason && r.reason !== CA.ERASED_REASON) { r.reason = CA.ERASED_REASON; leaveReasons++; }
+      // schema v9: the comments this guardian wrote acknowledging incident reports, and the notes with their slip answers
+      let incidentComments = 0, slipNotes = 0;
+      for (const r of db.incidents || []) if (r.ackBy === g.id && r.ackComment) { r.ackComment = ''; incidentComments++; }
+      for (const r of db.slipReplies || []) if (r.guardianId === g.id && r.note) { r.note = ''; slipNotes++; }
       const revokedUserIds = [];
       for (const u of db.appUsers || []) if (u.guardianId === g.id) { u.status = 'revoked'; revokedUserIds.push(u.id); }
       let invitesRevoked = 0;
       for (const i of db.invites || []) if (i.guardianId === g.id && !i.redeemedAt && !i.revokedAt) { i.revokedAt = ctx.now; invitesRevoked++; }
       const importRows = was ? 0 : I.redactGuardianInImportRows(db, prior, kids.map(k => k.admissionNo));
-      const erased = { guardianDetails: true, messages, leaveReasons, signIns: revokedUserIds.length, invitesRevoked, importRows };
+      const erased = { guardianDetails: true, messages, leaveReasons, incidentComments, slipNotes, signIns: revokedUserIds.length, invitesRevoked, importRows };
       const retained = [
         `Fee records (invoices, payments, refunds, receipts) are kept as the law requires; the payer now shows as ${label}.`,
         "The children's own school records (enrolment, attendance, diary, fees, absences and pick-ups) stay under the school's retention schedule; the reasons this guardian gave for absences were erased.",
         "People this guardian listed as allowed to collect a child stay on the list until the other guardian or the school removes them.",
         "UPI payments this guardian reported are kept with the fee records (amount, bank reference, date); meeting bookings, allergies and medical alerts stay with the child's records.",
+        "Incident reports and permission-slip answers stay with the child's records (who acknowledged and when, the answer given); the comments and notes this guardian wrote were erased.",
         "Messages written by school staff in this guardian's conversations are kept; the guardian's own messages were erased.",
         'Consent records are kept as evidence of what was agreed and when (they carry ids, not names).',
         'Audit log entries are kept; they carry ids and amounts, not names.',
@@ -1541,16 +1614,16 @@ export const SLICES = {
   settlement: { reads: [...BASE, 'invoices', 'payments', 'refunds', 'settlementLines'], writes: ['settlementLines'] },
   export: { reads: [...BASE, 'invoices', 'payments', 'refunds', 'credits', 'notices', 'noticeReceipts', 'threads', 'messages', 'attendance', 'diaryEntries', 'consents',
     'trips', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents',
-    'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims', ...MEDICATION], writes: [] },
+    'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims', ...MEDICATION, 'incidents', 'slips', 'slipReplies'], writes: [] },
   // erasure scrubs the absence reasons the guardian wrote (leaveRequests)
-  erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests'],
-    writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests'] },
+  erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies'],
+    writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies'] },
   // the data-rights desk (schema v3); erasure also writes it (anonymise closes the guardian's erasure requests)
   rights: { reads: [...BASE, 'dataRequests', 'erasureRequests', 'consents'], writes: ['dataRequests'] },
   // learning records are loaded per child (hints) except for system sweeps; consents are read for the photo rule
   learning: { reads: [...BASE, 'consents', ...LEARNING], writes: LEARNING },
   // the only slice whose command removes rows (retention.purge, system only); persist's allow-list matches PURGEABLE
-  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries'], writes: RT.PURGEABLE },
+  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries', 'incidents', 'slipReplies'], writes: RT.PURGEABLE },
   // schema v4: absences reported in advance, pick-up people and the pick-up log (small tables: loaded whole)
   // ptmSlots (wave 2): meeting slots and their bookings; calendarEvents: the meeting each slot belongs to
   care: { reads: [...BASE, ...CARE, 'calendarEvents'], writes: CARE },
@@ -1569,6 +1642,12 @@ export const SLICES = {
   // schema v8: admissions enquiries (office only) and the inventory (small tables: loaded whole)
   admissions: { reads: [...BASE, 'enquiries'], writes: ['enquiries'] },
   inventory: { reads: [...BASE, 'inventoryItems', 'inventoryMovements'], writes: ['inventoryItems', 'inventoryMovements'] },
+  // schema v9 (Phase 5; small tables: loaded whole): incident reports; permission slips and their answers (calendar events
+  // to link one); the weekly menu; staff attendance and cover (approved staff leave and the calendar decide working days)
+  incidents: { reads: [...BASE, 'incidents'], writes: ['incidents'] },
+  slips: { reads: [...BASE, 'calendarEvents', 'slips', 'slipReplies'], writes: ['slips', 'slipReplies'] },
+  menu: { reads: [...BASE, 'menuWeeks'], writes: ['menuWeeks'] },
+  staffAttendance: { reads: [...BASE, 'calendarEvents', 'staffLeaveRequests', 'staffAttendance', 'coverAssignments'], writes: ['staffAttendance', 'coverAssignments'] },
 };
 /** Server-only collections (not part of the Db document; consents joined it in schema v2). */
 export const SERVER_COLLECTIONS = ['invites', 'appUsers', 'erasureRequests', 'importBatches', 'importRows', 'settlementLines', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents'];

@@ -26,6 +26,10 @@ import { authorise as authoriseMedicine, stopAuthorisation, recordDose } from '.
 import { saveStaffDoc } from '../domain/staff-docs.js';
 import { saveEnquiry, addActivity as addEnquiryActivity, setEnquiryStatus } from '../domain/admissions.js';
 import { saveItem, recordMovement } from '../domain/inventory.js';
+import { recordIncident, reviewIncident, acknowledgeIncident } from '../domain/incidents.js';
+import { createSlip, replySlip } from '../domain/slips.js';
+import { saveWeek, weekStart as menuWeekStart, weekDays as menuWeekDays } from '../domain/menu.js';
+import { markStaff, checkIn, assignCover, approvedLeaveOn } from '../domain/staff-attendance.js';
 import { starterPresentations } from '../domain/curriculum-starter.js';
 import { CONSENT_VERSION } from '../domain/commands.js';
 import { startTrip, recordPosition, markChild, endTrip } from '../domain/transport.js';
@@ -694,6 +698,63 @@ export function buildSeed(now = new Date()) {
       acknowledgeNeed(db, e.id, ctxAt(d, par('Dev'), 18, 0));
       markNeedReceived(db, e.id, ctxAt(today, tea(ID.tPA), 8, 50));
     }
+  }
+
+  // ---------------------------------------------------------------- Phase 5 (schema v9): incident reports, permission
+  // slips and RSVP, the weekly menu, staff attendance and cover (fake text, "(sample)")
+  {
+    const back = (n) => { let d = today, k = 0; for (let i = 0; i < 30 && k < n; i++) { d = addDays(d, -1); if (isWorkingDay(db, d)) k++; } return d; };
+    const at = (actor, date, hh = 11, mm = 0) => ({ actor, now: isoAt(date, hh, mm), today: date });
+    const g2 = { role: 'parent', id: 'grd-02' };
+    // a bump in Primary A, reviewed and acknowledged (grd-02, the bus family persona); a bite shared at once (an injury),
+    // not yet acknowledged; a toddler incident without injury still waiting for the principal's review
+    const d3 = back(3), d2 = back(2), d1 = back(1);
+    const bump = recordIncident(db, { studentId: 'stu-04', kind: 'accident', date: d3, time: '10:20', where: 'Garden, near the slide', what: 'Slipped on the steps of the slide and bumped her knee (sample).',
+      injury: 'bump', firstAid: 'Cold compress for ten minutes (sample)', firstAidBy: ID.tPA, witnessIds: [ID.tFloat], parentPhoned: false, followUp: '' }, at(tea(ID.tPA), d3, 10, 40), ID.tPA);
+    reviewIncident(db, bump.id, { followUp: 'Steps checked; nothing loose (sample).' }, at(ADMIN, d3, 13, 0), ID.principal);
+    acknowledgeIncident(db, bump.id, { comment: 'Thank you, she is fine (sample).' }, at(g2, d3, 18, 30), 'grd-02');
+    recordIncident(db, { studentId: 'stu-01', kind: 'incident', date: d2, time: '11:45', where: 'Classroom, practical life shelf', what: 'Was bitten on the arm by another child while both reached for the same tray (sample). Skin not broken.',
+      injury: 'bite', firstAid: 'Washed and a cold compress (sample)', firstAidBy: ID.tPA, witnessIds: [], parentPhoned: true, phonedAt: '12:05', followUp: '' }, at(tea(ID.tPA), d2, 12, 10), ID.tPA);
+    recordIncident(db, { studentId: 'stu-05', kind: 'incident', date: d1, time: '09:50', where: 'Toddler room', what: 'Upset at drop-off and threw a cup; calmed after a story (sample).',
+      injury: 'none', firstAid: '', firstAidBy: null, witnessIds: [], parentPhoned: false, followUp: '' }, at(tea(ID.tTD), d1, 15, 0), ID.tTD);
+
+    // a whole-school permission slip from the principal (two families answered) and a Primary A RSVP from its teacher
+    const asked = back(2);
+    const visit = createSlip(db, { title: 'Visit to the community garden (sample)', details: 'We will walk to the garden at the end of the road with the teachers (sample).',
+      eventDate: addDays(today, 12), programIds: [], kind: 'permission', replyBy: addDays(today, 8) }, at(ADMIN, asked, 9, 0));
+    replySlip(db, { slipId: visit.id, studentId: 'stu-03', answer: 'yes' }, at(g2, asked, 19, 0), 'grd-02');
+    replySlip(db, { slipId: visit.id, studentId: 'stu-04', answer: 'yes' }, at(g2, asked, 19, 1), 'grd-02');
+    replySlip(db, { slipId: visit.id, studentId: 'stu-01', answer: 'no', note: 'He has a cold this week (sample).' }, at({ role: 'parent', id: 'grd-01' }, asked, 20, 0), 'grd-01');
+    const play = createSlip(db, { title: 'Class play: parents invited (sample)', details: 'Primary A will act out a story (sample). Tell us how many will come.',
+      eventDate: addDays(today, 6), programIds: [P.pa], kind: 'rsvp', replyBy: addDays(today, 4) }, at(tea(ID.tPA), d1, 10, 0));
+    replySlip(db, { slipId: play.id, studentId: 'stu-04', attending: 2, note: '' }, at(g2, d1, 18, 0), 'grd-02');
+
+    // the menu: this week and next for the whole school, the toddlers' own this week (a nut snack every day)
+    const monday = menuWeekStart(today);
+    const item = (name, allergens = []) => ({ name, allergens });
+    const schoolDays = (m) => Object.fromEntries(menuWeekDays(m).map((d, i) => [d, {
+      morning: [item('Banana and milk (sample)', ['milk']), item('Poha (sample)'), item('Idli (sample)'), item('Fruit bowl (sample)'), item('Upma (sample)', ['gluten']), item('Dosa (sample)')][i],
+      lunch: [item('Dal, rice and beans (sample)'), item('Curd rice (sample)', ['milk']), item('Vegetable pulao (sample)'), item('Chapati and paneer (sample)', ['gluten', 'milk']), item('Sambar rice (sample)'), item('Khichdi (sample)')][i],
+      afternoon: [item('Ragi biscuit (sample)', ['gluten']), item('Sprouts (sample)'), item('Egg-free cake (sample)', ['gluten', 'milk']), item('Peanut chikki (sample)', ['nuts']), item('Fruit (sample)'), item('Buttermilk (sample)', ['milk'])][i] }]));
+    saveWeek(db, { weekStart: monday, programId: null, days: schoolDays(monday) }, at(ADMIN, addDays(monday, -2), 12, 0));
+    saveWeek(db, { weekStart: addDays(monday, 7), programId: null, days: schoolDays(addDays(monday, 7)) }, at(ADMIN, addDays(monday, -2), 12, 5));
+    const tdDays = schoolDays(monday);
+    for (const d of Object.keys(tdDays)) tdDays[d].afternoon = item('Peanut and jaggery ladoo (sample)', ['nuts']);
+    saveWeek(db, { weekStart: monday, programId: P.td, days: tdDays }, at(ADMIN, addDays(monday, -2), 12, 10));
+
+    // staff attendance: the last three working days marked by the principal (one late, one absent); today the Primary A
+    // teacher checked in; cover for the floating teacher's approved leave
+    const staffIds = [ID.principal, ID.accountant, ID.tPA, ID.tTD, ID.tPB, ID.tFloat, ID.d1, ID.d2];
+    for (const d of [d3, d2, d1]) {
+      for (const sid of staffIds) {
+        if (approvedLeaveOn(db, sid, d)) continue;
+        const status = sid === ID.d2 && d === d2 ? 'absent' : sid === ID.tTD && d === d1 ? 'late' : 'present';
+        markStaff(db, { staffId: sid, date: d, status, time: status === 'late' ? '09:25' : null, note: '' }, at(ADMIN, d, 17, 30));
+      }
+    }
+    if (isWorkingDay(db, today) && now.getHours() >= 9) checkIn(db, {}, at(tea(ID.tPA), today, 8, 40), ID.tPA, '08:40');
+    const away = (db.staffLeaveRequests || []).find((r) => r.staffId === ID.tFloat && r.status === 'approved' && r.fromDate >= today);
+    if (away) assignCover(db, { date: away.fromDate, programId: P.pb, coverStaffId: ID.tPB, absentStaffId: ID.tFloat, note: 'Primary B teacher takes the whole day (sample)' }, at(ADMIN, today, 8, 0));
   }
 
   // ---------------------------------------------------------------- one ended simulated trip (previous school day)

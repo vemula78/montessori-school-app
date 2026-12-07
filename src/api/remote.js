@@ -556,6 +556,7 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     auth, consent, push, import: imports, reminders, curriculum, observations, progress, reports, photos, rights, oversight,
     school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
+    incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover,
     _supabase: sb,
   };
   return api;

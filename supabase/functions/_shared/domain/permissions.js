@@ -71,6 +71,13 @@ FIXTURE.v7 = {
 };
 /** Table of each v7 fixture collection. */
 export const V7_TABLES = { medAuthorisations: 'med_authorisations', medDoses: 'med_doses' };
+// schema v9 (0015): a cover row (the seed assigns cover only when the floating teacher's approved leave lies ahead)
+FIXTURE.v9 = {
+  coverAssignments: [{ id: 'cov-2099-01-05-prog-primary-b', date: '2099-01-05', programId: 'prog-primary-b', absentStaffId: 'stf-teacher-float', coverStaffId: 'stf-teacher-pb',
+    note: '', status: 'active', by: 'stf-principal', at: '2026-10-01T05:00:00.000Z' }],
+};
+/** Table of each v9 fixture collection. */
+export const V9_TABLES = { coverAssignments: 'cover_assignments' };
 /** Table of each care collection (scripts/permissions-sql.mjs inserts FIXTURE.care there). */
 export const CARE_TABLES = { leaveRequests: 'leave_requests', pickupContacts: 'pickup_contacts', pickups: 'pickups' };
 /** Table of each v5 fixture collection. */
@@ -162,6 +169,20 @@ export const PERMISSIONS = {
       js: { kind: 'read', name: 'inventoryOwn' }, sql: "select count(*) from public.inventory_movements m join public.inventory_items i on i.id = m.item_id where i.program_id is null or i.program_id = 'prog-primary-a'" },
     { key: 'inventory_other_programmes', label: "Inventory of other programmes", allow: row(Y, N, N, Y, N, N, N),
       js: { kind: 'read', name: 'inventoryOthers' }, sql: "select count(*) from public.inventory_items where program_id is not null and program_id <> 'prog-primary-a'" },
+    { key: 'incident_reports_shared', label: 'Incident and accident reports shared with the parents', allow: row(Y, N, Y, N, N, Y, N),
+      js: { kind: 'read', name: 'sharedIncidents' }, sql: 'select count(*) from public.incidents where shared_at is not null' },
+    { key: 'permission_slips', label: 'Permission slips and RSVP requests', allow: row(Y, N, Y, N, N, Y, N),
+      js: { kind: 'read', name: 'slips' }, sql: 'select count(*) from public.slips' },
+    { key: 'permission_slip_answers', label: 'Answers to permission slips and RSVPs', allow: row(Y, N, Y, N, N, Y, N),
+      js: { kind: 'read', name: 'slipReplies' }, sql: 'select count(*) from public.slip_replies' },
+    { key: 'weekly_menu', label: 'Weekly menu', allow: row(Y, N, Y, Y, N, Y, N),
+      js: { kind: 'read', name: 'menuWeeks' }, sql: 'select count(*) from public.menu_weeks' },
+    { key: 'staff_attendance_own', label: 'Their own staff attendance', allow: row(Y, N, Y, Y, Y, N, N),
+      js: { kind: 'read', name: 'ownStaffAttendance' }, sql: "select count(*) from public.staff_attendance where staff_id = coalesce(app.my_staff_id(), '')" },
+    { key: 'staff_attendance_others', label: "Other staff members' attendance", allow: row(Y, N, N, Y, N, N, N),
+      js: { kind: 'read', name: 'otherStaffAttendance' }, sql: "select count(*) from public.staff_attendance where staff_id <> coalesce(app.my_staff_id(), '')" },
+    { key: 'cover_all', label: 'Substitute cover assignments (all)', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'read', name: 'coverAll' }, sql: 'select count(*) from public.cover_assignments' },
     { key: 'curriculum', label: 'Curriculum', allow: row(Y, N, Y, N, N, N, N),
       js: { kind: 'read', name: 'curriculum' }, sql: 'select count(*) from public.presentations' },
     { key: 'bus_positions', label: 'Bus trips and positions', allow: row(Y, N, N, Y, Y, Y, N),
@@ -185,6 +206,24 @@ export const PERMISSIONS = {
       js: { kind: 'command', name: 'inventory.record', args: [{ itemId: '$schoolItem' }] }, sql: null },
     { key: 'please_send_received', label: 'Mark a "please send" request received (a Primary A child)', allow: row(Y, N, Y, N, N, N, N),
       js: { kind: 'command', name: 'diary.markReceived', args: ['$needsEntry'] }, sql: null },
+    { key: 'record_incident', label: 'Record an incident report (a Primary A child)', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'incidents.record', args: [{ studentId: 'stu-04' }] }, sql: null },
+    { key: 'review_incident', label: 'Review an incident report and share it with the parents', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'incidents.review', args: ['$incident'] }, sql: null },
+    { key: 'acknowledge_incident', label: "Acknowledge a shared incident report (grd-02's child)", allow: row(N, N, N, N, N, Y, N),
+      js: { kind: 'command', name: 'incidents.acknowledge', args: ['$sharedIncident'] }, sql: null },
+    { key: 'create_slip', label: 'Ask Primary A families for permission or an RSVP', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'slips.create', args: [{ programIds: ['prog-primary-a'] }] }, sql: null },
+    { key: 'answer_slip', label: 'Answer a whole-school permission slip (a Primary A child)', allow: row(N, N, N, N, N, Y, N),
+      js: { kind: 'command', name: 'slips.reply', args: [{ slipId: '$schoolSlip', studentId: 'stu-04' }] }, sql: null },
+    { key: 'set_menu', label: 'Set the weekly menu', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'menu.saveWeek', args: [{}] }, sql: null },
+    { key: 'mark_staff_attendance', label: 'Mark or correct staff attendance', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'staffAttendance.mark', args: [{}] }, sql: null },
+    { key: 'staff_check_in', label: 'Check themself in', allow: row(Y, N, Y, Y, Y, N, N),
+      js: { kind: 'command', name: 'staffAttendance.checkIn', args: [{}] }, sql: null },
+    { key: 'assign_cover', label: 'Assign substitute cover', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'cover.assign', args: [{}] }, sql: null },
     { key: 'record_payment', label: 'Record a payment', allow: row(Y, N, N, Y, N, N, N),
       js: { kind: 'command', name: 'fees.recordPayment', args: [{ studentId: 'stu-03', amountPaise: 100, mode: 'cash', paidOn: TODAY }] }, sql: null },
     { key: 'school_notice', label: 'Send a school-wide notice', allow: row(Y, N, N, N, N, N, N),
@@ -280,6 +319,15 @@ const READS = {
     && (STAFF_SEES_ALL.includes(p.role) || (p.role === 'teacher' && (!i.programId || p.programIds.includes(i.programId)))); }),
   inventoryOthers: (db, p) => anyOf(db.inventoryItems, i => i.programId && i.programId !== 'prog-primary-a'
     && (STAFF_SEES_ALL.includes(p.role) || (p.role === 'teacher' && p.programIds.includes(i.programId)))),
+  // schema v9 (0015)
+  sharedIncidents: (db, p) => anyOf(db.incidents, r => r.sharedAt && (p.role === 'admin' || ((p.role === 'teacher' || p.role === 'parent') && p.studentIds.includes(r.studentId)))),
+  slips: (db, p) => anyOf(db.slips, sl => p.role === 'admin' || (p.role === 'teacher' && (!sl.programIds.length || sl.programIds.some(x => p.programIds.includes(x))))
+    || (p.role === 'parent' && anyOf(db.students, s => p.studentIds.includes(s.id) && (!sl.programIds.length || sl.programIds.includes(s.programId))))),
+  slipReplies: (db, p) => anyOf(db.slipReplies, r => learner(p, r.studentId)),
+  menuWeeks: (db, p) => (['admin', 'teacher', 'accountant'].includes(p.role) || (p.role === 'parent' && p.studentIds.length > 0)) && (db.menuWeeks || []).length > 0,
+  ownStaffAttendance: (db, p) => ['admin', 'teacher', 'accountant', 'driver'].includes(p.role) && anyOf(db.staffAttendance, a => a.staffId === p.staffId),
+  otherStaffAttendance: (db, p) => STAFF_SEES_ALL.includes(p.role) && anyOf(db.staffAttendance, a => a.staffId !== p.staffId),
+  coverAll: (db, p) => p.role === 'admin' && (db.coverAssignments || []).length > 0,
   curriculum: (db, p) => ['admin', 'teacher'].includes(p.role) && db.presentations.length > 0,
   busPositions: (db, p) => anyOf(db.trips, t => (t.positions || []).length > 0 && (STAFF_SEES_ALL.includes(p.role)
     || (p.role === 'driver' && anyOf(db.routes, r => r.id === t.routeId && (r.driverId === p.staffId || r.attendantId === p.staffId)))
@@ -291,6 +339,9 @@ const READS = {
 const PICKS = {
   $schoolItem: db => db.inventoryItems.find(i => !i.programId && i.status === 'active')?.id ?? 'inv-none',
   $needsEntry: db => db.diaryEntries.find(e => e.type === 'needs' && byId(db.students, e.studentId)?.programId === 'prog-primary-a')?.id ?? 'dia-none',
+  $incident: db => db.incidents[0]?.id ?? 'inc-none',
+  $sharedIncident: db => db.incidents.find(r => r.studentId === 'stu-04' && r.sharedAt)?.id ?? 'inc-none',
+  $schoolSlip: db => db.slips.find(sl => !sl.programIds.length)?.id ?? 'slp-none',
 };
 const fill = (v, today, db) => (v === TODAY ? today : typeof v === 'string' && PICKS[v] ? PICKS[v](db) : Array.isArray(v) ? v.map(x => fill(x, today, db))
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, today, db)])) : v);
@@ -330,5 +381,6 @@ export function withFixture(db) {
   for (const [c, rows] of Object.entries(FIXTURE.care)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push({ ...r });
   for (const [c, rows] of Object.entries(FIXTURE.v5)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
   for (const [c, rows] of Object.entries(FIXTURE.v7)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
+  for (const [c, rows] of Object.entries(FIXTURE.v9)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
   return db;
 }

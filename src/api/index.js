@@ -7,7 +7,7 @@
 // server executes. Results are structured clones, so screens can never mutate stored state by accident.
 
 import { Storage, DB_KEY, memoryBackend } from '../store/storage.js';
-import { todayISO, nowISO, isISODate, diffDays, tsToMs } from '../domain/dates.js';
+import { todayISO, nowISO, isISODate, diffDays, tsToMs, addDays as addDaysISO } from '../domain/dates.js';
 import { byId, fullName, childrenOf, sortByName } from '../domain/people.js';
 import * as M from '../domain/messaging.js';
 import * as C from '../domain/calendar.js';
@@ -55,6 +55,11 @@ import * as SD from '../domain/staff-docs.js';
 import { analyticsDashboard } from '../domain/analytics.js';
 import * as AM from '../domain/admissions.js';
 import * as INV from '../domain/inventory.js';
+import * as INC from '../domain/incidents.js';
+import * as SL from '../domain/slips.js';
+import * as MN from '../domain/menu.js';
+import * as SA from '../domain/staff-attendance.js';
+import { isWorkingDay as isWorkingDayISO } from '../domain/calendar.js';
 import { totp, verifyTotp, randomSecret, otpauthUri, secondsLeft } from './totp.js';
 
 export { buildPersonas };
@@ -532,7 +537,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   // the accountant reads the audit log except the account desk's rows (entity appUser) and staff-leave decisions and
   // corrections (they would show a rejected or cancelled leave; the accountant reads approved dates only), as RLS does
   // (batch 2, 0013) and staff documents and medication: staff data and a child's health, the principal's alone
-  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication'];
+  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication', 'incident'];
   const audit = { list: op(q => {
     allow('admin', 'accountant');
     const rows = listAudit(db(), q || {});
@@ -990,8 +995,167 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     record: cmd('inventory.record'),
   };
 
+  // ---- Phase 5 (schema v9). Incident reports (slice 'incidents'): reads as RLS (0015): the principal all; a teacher the
+  // children of their programmes; a parent their own children's shared reports; the accountant and drivers nothing.
+  const sName = (d, id) => (id ? fullName(byId(d.staff, id)) : null);
+  const incidentRow = (d, p) => r => {
+    const s = byId(d.students, r.studentId);
+    return { ...r, studentName: fullName(s), studentFirstName: s?.firstName ?? '', programName: byId(d.programs, r.programId)?.name ?? '', kindLabel: INC.kindLabel(r.kind),
+      injuryLabel: INC.injuryLabel(r.injury), recordedByName: sName(d, r.recordedBy), reviewedByName: sName(d, r.reviewedBy), firstAidByName: sName(d, r.firstAidBy),
+      witnessNames: (r.witnessIds || []).map(id => sName(d, id)), ackByName: r.ackBy ? fullName(byId(d.guardians, r.ackBy)) : null, state: INC.incidentState(r),
+      overdue: INC.awaitingAckTooLong(r, nowISO(clock())), canReview: p.role === 'admin' && !r.reviewedAt, canAck: p.role === 'parent' && Boolean(r.sharedAt) && !r.ackAt };
+  };
+  const incidentsVisible = (d, p) => (d.incidents || []).filter(r => p.role === 'admin' || (p.role === 'teacher' && p.programIds.includes(byId(d.students, r.studentId)?.programId))
+    || (p.role === 'parent' && r.sharedAt && p.studentIds.includes(r.studentId)));
+  const incidents = {
+    kinds: op(() => { allow('admin', 'teacher', 'parent'); return INC.INCIDENT_KINDS; }),
+    injuries: op(() => { allow('admin', 'teacher', 'parent'); return INC.INJURIES; }),
+    /** otherChildWarning() → the form's warning never to name another child. */
+    otherChildWarning: op(() => { allow('admin', 'teacher'); return INC.OTHER_CHILD_WARNING; }),
+    /** list({studentId?, state?}) → reports the viewer may read, newest first. */
+    list: op((q = {}) => {
+      const p = allow('admin', 'teacher', 'parent'); const d = db(); const { studentId, state } = q || {};
+      return incidentsVisible(d, p).filter(r => (!studentId || r.studentId === studentId)).map(incidentRow(d, p)).filter(r => !state || r.state === state)
+        .sort((a, b) => (`${a.date} ${a.time} ${a.recordedAt}` < `${b.date} ${b.time} ${b.recordedAt}` ? 1 : -1));
+    }),
+    get: op(id => {
+      const p = allow('admin', 'teacher', 'parent'); const d = db();
+      const r = incidentsVisible(d, p).find(x => x.id === id);
+      if (!r) throw new ApiError('NOT_FOUND', 'Report not found');
+      return incidentRow(d, p)(r);
+    }),
+    /** attention() → {unreviewed, unacknowledged (shared 24 h or more ago), total} — principal (home). */
+    attention: op(() => { allow('admin'); return INC.incidentAttention(db(), nowISO(clock())); }),
+    /** awaitingMe() → a parent: shared reports not yet acknowledged (home). */
+    awaitingMe: op(() => { const p = allow('parent'); const d = db(); return incidentsVisible(d, p).filter(r => !r.ackAt).map(incidentRow(d, p)); }),
+    staffChoices: op(() => { allow('admin', 'teacher'); return sortByName(db().staff.filter(s => s.active !== false)).map(s => ({ id: s.id, name: fullName(s) })); }),
+    record: cmd('incidents.record'),
+    review: cmd('incidents.review'),
+    acknowledge: cmd('incidents.acknowledge'),
+  };
+
+  // ---- permission slips and RSVP (slice 'slips'): the principal all; a teacher whole-school requests and their
+  // programmes'; a parent the requests that go to their children (RLS, 0015)
+  const slipVisible = (d, p) => (d.slips || []).filter(sl => p.role === 'admin' || (p.role === 'teacher' && (!sl.programIds.length || sl.programIds.some(x => p.programIds.includes(x))))
+    || (p.role === 'parent' && d.students.some(st => p.studentIds.includes(st.id) && SL.slipTargets(sl, st))));
+  const slipHead = (d, t) => sl => ({ ...sl, kindLabel: SL.slipKindLabel(sl.kind), audience: sl.programIds.length ? sl.programIds.map(id => byId(d.programs, id)?.name ?? id).join(', ') : 'Whole school',
+    open: SL.isOpen(sl, t), createdByName: sName(d, sl.createdBy) });
+  const staffKids = p => (p.role === 'admin' ? null : p.studentIds);
+  const slips = {
+    kinds: op(() => { allow('admin', 'teacher'); return SL.SLIP_KINDS; }),
+    /** list() → staff: requests with their counts (a teacher: their children only); a parent: requests with each child's answer. */
+    list: op(() => {
+      const p = allow('admin', 'teacher', 'parent'); const d = db(), t = today();
+      const rows = slipVisible(d, p).map(slipHead(d, t)).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      if (p.role !== 'parent') return rows.map(sl => ({ ...sl, counts: SL.slipTable(d, sl, staffKids(p)).counts, canClose: sl.status === 'open' && (p.role === 'admin' || sl.createdBy === p.staffId) }));
+      return rows.map(sl => ({ ...sl, children: d.students.filter(st => p.studentIds.includes(st.id) && st.status === 'active' && SL.slipTargets(sl, st))
+        .map(st => ({ studentId: st.id, name: fullName(st), firstName: st.firstName, reply: byId(d.slipReplies || [], SL.replyId(sl.id, st.id)) || null })) }));
+    }),
+    /** table(id) → {slip, rows, counts}: the per-child table (staff; a teacher their own children). */
+    table: op(id => {
+      const p = allow('admin', 'teacher'); const d = db();
+      const sl = slipVisible(d, p).find(x => x.id === id);
+      if (!sl) throw new ApiError('NOT_FOUND', 'Request not found');
+      return { slip: slipHead(d, today())(sl), ...SL.slipTable(d, sl, staffKids(p)) };
+    }),
+    /** awaitingMe() → a parent: open requests with a child not yet answered (home). */
+    awaitingMe: op(() => {
+      const p = allow('parent'); const d = db(), t = today();
+      return slipVisible(d, p).filter(sl => SL.isOpen(sl, t) && d.students.some(st => p.studentIds.includes(st.id) && st.status === 'active' && SL.slipTargets(sl, st)
+        && !byId(d.slipReplies || [], SL.replyId(sl.id, st.id)))).map(slipHead(d, t));
+    }),
+    create: cmd('slips.create'),
+    close: cmd('slips.close'),
+    /** reply({slipId, studentId, answer:'yes'|'no'} | {slipId, studentId, attending, note?}) — a parent. */
+    reply: cmd('slips.reply'),
+  };
+
+  // ---- weekly menu (slice 'menu'): staff (not drivers) and parents read; the principal sets it
+  const menuWeek = (d, monday, programId) => MN.weekDays(monday).map(date => ({ date, ...(MN.menuFor(d, date, programId) || { weekId: null, meals: null }) }));
+  const parentProgs = (d, p) => [...new Set(d.students.filter(s => p.studentIds.includes(s.id) && s.status === 'active').map(s => s.programId))];
+  const menu = {
+    meals: op(() => { allow('admin', 'teacher', 'accountant', 'parent'); return MN.MEALS; }),
+    allergens: op(() => { allow('admin', 'teacher', 'accountant', 'parent'); return MN.ALLERGENS; }),
+    /** stored({weekStart, programId?}) → the stored week of exactly that audience (for editing), or null. */
+    stored: op(({ weekStart, programId } = {}) => { allow('admin'); return byId(db().menuWeeks || [], MN.menuId(MN.weekStart(weekStart), programId || null)) || null; }),
+    /** week({date?, programId?}) → {weekStart, days:[{date, meals}]} as it applies to that programme (its own week, else the school's). */
+    week: op(({ date, programId } = {}) => {
+      allow('admin', 'teacher', 'accountant', 'parent'); const monday = MN.weekStart(date || today());
+      return { weekStart: monday, programId: programId || null, days: menuWeek(db(), monday, programId || null) };
+    }),
+    /** forParent() → this week and next for each of the parent's children's programmes. */
+    forParent: op(() => {
+      const p = allow('parent'); const d = db(); const monday = MN.weekStart(today());
+      return parentProgs(d, p).map(programId => ({ programId, programName: byId(d.programs, programId)?.name ?? '',
+        children: d.students.filter(s => p.studentIds.includes(s.id) && s.status === 'active' && s.programId === programId).map(s => s.firstName),
+        weeks: [monday, addDaysISO(monday, 7)].map(m => ({ weekStart: m, days: menuWeek(d, m, programId) })) }));
+    }),
+    /** todayLunch() → [{programId, programName, lunch:{name, allergens}|null}] for a parent's children's programmes (home). */
+    todayLunch: op(() => {
+      const p = allow('parent'); const d = db(); const t = today();
+      return parentProgs(d, p).map(programId => ({ programId, programName: byId(d.programs, programId)?.name ?? '', lunch: MN.menuFor(d, t, programId)?.meals?.lunch ?? null }));
+    }),
+    /** item({date, programId, meal}) → the menu item name or null (the diary pre-fills it). */
+    item: op(({ date, programId, meal } = {}) => { allow('admin', 'teacher'); return MN.menuFor(db(), date || today(), programId || null)?.meals?.[meal]?.name ?? null; }),
+    /** allergyWarnings({date?, programId?}) → children whose allergies mention an allergen of that day's menu — principal and teachers. */
+    allergyWarnings: op(({ date, programId } = {}) => {
+      const p = allow('admin', 'teacher'); const d = db();
+      const kids = d.students.filter(s => s.status === 'active' && (p.role === 'admin' || p.studentIds.includes(s.id)) && (!programId || s.programId === programId));
+      return MN.allergyWarnings(d, date || today(), kids).map(w => { const s = byId(d.students, w.studentId);
+        return { ...w, name: fullName(s), programName: byId(d.programs, s.programId)?.name ?? '', allergies: s.healthAlerts?.allergies ?? '',
+          allergenLabels: w.allergens.map(MN.allergenLabel), mealLabels: w.meals.map(m => MN.MEALS.find(x => x.key === m)?.label ?? m) }; })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }),
+    saveWeek: cmd('menu.saveWeek'),
+  };
+
+  // ---- staff attendance and cover (slice 'staffAttendance'): the principal all; the accountant the monthly counts; every
+  // other staff member their own (RLS, 0015). Cover: the principal all; a teacher the rows where they cover or are away.
+  const STAFF = ['admin', 'teacher', 'accountant', 'driver'];
+  const coverRow = d => c => ({ ...c, programName: byId(d.programs, c.programId)?.name ?? '', coverName: sName(d, c.coverStaffId), absentName: sName(d, c.absentStaffId) });
+  const staffAttendance = {
+    statuses: op(() => { allow(...STAFF); return SA.STAFF_STATUSES; }),
+    /** day({date?}) → {date, working, rows:[{staffId, name, role, status, statusLabel, time, note, fromLeave, onLeave, self, history}]} — principal. */
+    day: op(({ date } = {}) => {
+      allow('admin'); const d = db(); const t = date || today();
+      return { date: t, working: isWorkingDayISO(d, t), rows: sortByName(d.staff.filter(s => s.active !== false)).map(s => { const st = SA.dayStatus(d, s.id, t);
+        return { staffId: s.id, name: fullName(s), role: s.role, status: st.status, statusLabel: st.status ? SA.statusLabel(st.status) : 'Not marked', time: st.time, note: st.note,
+          fromLeave: Boolean(st.fromLeave), onLeave: Boolean(SA.approvedLeaveOn(d, s.id, t)), self: Boolean(st.row?.self), history: st.row?.history || [] }; }) };
+    }),
+    /** mine({month?}) → {today:{status, time, canCheckIn}, sheet} — the signed-in staff member's own record. */
+    mine: op(({ month } = {}) => {
+      const p = allow(...STAFF); const d = db(); const t = today();
+      const st = SA.dayStatus(d, p.staffId, t);
+      const sheet = SA.monthlySheet(d, month || t.slice(0, 7), t, [p.staffId]);
+      return { today: { date: t, status: st.status, statusLabel: st.status ? SA.statusLabel(st.status) : 'Not marked', time: st.time,
+        canCheckIn: isWorkingDayISO(d, t) && (!st.row || st.row.self) && !SA.approvedLeaveOn(d, p.staffId, t) }, sheet: { ...sheet, row: sheet.rows[0] || null } };
+    }),
+    /** monthly({month}) → the monthly sheet: the principal with each day; the accountant counts only. */
+    monthly: op(({ month } = {}) => {
+      const p = allow('admin', 'accountant'); const sh = SA.monthlySheet(db(), month || today().slice(0, 7), today());
+      return p.role === 'admin' ? sh : { ...sh, rows: sh.rows.map(({ days: _d, ...r }) => r) };
+    }),
+    mark: cmd('staffAttendance.mark'),
+    checkIn: cmd('staffAttendance.checkIn'),
+  };
+  const cover = {
+    /** needed({date?}) → teachers away that day with each programme and its cover — principal. */
+    needed: op(({ date } = {}) => { allow('admin'); return SA.coverNeeded(db(), date || today()); }),
+    /** list({from?}) → active cover from that day on: the principal all, a teacher the rows that name them. */
+    list: op(({ from } = {}) => {
+      const p = allow('admin', 'teacher'); const d = db(); const f = from || today();
+      return (d.coverAssignments || []).filter(c => c.status === 'active' && c.date >= f && (p.role === 'admin' || c.coverStaffId === p.staffId || c.absentStaffId === p.staffId))
+        .map(coverRow(d)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.programName.localeCompare(b.programName)));
+    }),
+    /** teachers() → [{id, name}] active teachers (the cover choices) — principal. */
+    teachers: op(() => { allow('admin'); return sortByName(db().staff.filter(s => s.role === 'teacher' && s.active !== false)).map(s => ({ id: s.id, name: fullName(s) })); }),
+    assign: cmd('cover.assign'),
+    cancel: cmd('cover.cancel'),
+  };
+
   return { people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
-    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, analytics, admissions, inventory, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, analytics, admissions, inventory,
+    incidents, slips, menu, staffAttendance, cover, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1585,6 +1749,7 @@ export function createApi(opts = {}) {
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
+    incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover,
     /** test hook */
     _storage: () => storage,
   };

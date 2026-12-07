@@ -2,12 +2,13 @@
 // Conventions: ids are prefixed strings; money is integer paise; dates are 'YYYY-MM-DD';
 // timestamps are ISO-8601 UTC strings ('2026-10-02T07:42:00.000Z').
 
-export const SCHEMA_VERSION = 8; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
+export const SCHEMA_VERSION = 9; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
 // v3 (administration): dataRequests (the data-rights desk), school.announcement
 // v4 (care): leaveRequests, pickupContacts, pickups
 // v6 (staff leave): leaveTypes, staffLeaveRequests, leaveAdjustments
 // v7 (batch 2): medAuthorisations, medDoses (medication), staffDocuments; notices.urgent and receipt.calledAt/calledBy (no new list)
 // v8 (Phase 4): enquiries (admissions), inventoryItems, inventoryMovements; programs.capacity, diaryEntries.receivedAt/receivedBy (no new list)
+// v9 (Phase 5): incidents, slips, slipReplies, menuWeeks, staffAttendance, coverAssignments
 // v5 (wave 2): evaluations (annual Progress Report), signatures, noticeFiles; students.level/levelAy, healthAlerts; school
 //     settings (reportFooter, directorName, privacyContact, officeHours, upi)
 
@@ -172,6 +173,23 @@ export const SCHEMA_VERSION = 8; // v2 (Phase 3): learning collections, consents
  * @typedef {{id:string, itemId:string, kind:'in'|'out'|'check', reason:null|'purchase'|'donation'|'used'|'damaged'|'lost', quantity:number,
  *   condition:string|null, before:number|string|null, after:number|string|null, date:string, note:string, by:string, byRole:string, at:string}} InventoryMovement
  *   Stock in or out, or a condition check (v8).
+ * @typedef {{id:string, studentId:string, programId:string, kind:'accident'|'incident', date:string, time:string, where:string, what:string,
+ *   injury:'none'|'graze'|'bump'|'bite'|'other', firstAid:string, firstAidBy:string|null, witnessIds:string[], parentPhoned:boolean, phonedAt:string|null,
+ *   followUp:string, recordedBy:string, recordedAt:string, reviewedBy:string|null, reviewedAt:string|null, sharedAt:string|null,
+ *   ackBy:string|null, ackAt:string|null, ackComment:string}} Incident
+ *   An incident or accident report about one child (v9). Parents read it once sharedAt is set (reviewed, or at once with an injury).
+ * @typedef {{id:string, title:string, details:string, eventDate:string|null, calendarEventId:string|null, programIds:string[], kind:'permission'|'rsvp',
+ *   replyBy:string, status:'open'|'closed', createdBy:string, createdByRole:string, createdAt:string, closedAt:string|null}} Slip
+ *   A permission slip or RSVP request (v9). programIds [] = the whole school.
+ * @typedef {{id:string, slipId:string, studentId:string, guardianId:string, answer:'yes'|'no'|null, attending:number|null, note:string, at:string, changes:number}} SlipReply
+ *   One answer per child (v9), id `slr-<slipId>-<studentId>`.
+ * @typedef {{id:string, weekStart:string, programId:string|null, days:Object<string,Object<string,{name:string, allergens:string[]}>>, updatedBy:string, updatedAt:string}} MenuWeek
+ *   A week's menu (v9), id `mnu-<monday>-<programId|all>`.
+ * @typedef {{id:string, staffId:string, date:string, status:'present'|'halfDay'|'late'|'absent'|'onLeave', time:string|null, note:string,
+ *   markedBy:string, markedByRole:string, markedAt:string, self:boolean, history:Object[]}} StaffAttendance
+ *   A staff member's day (v9), id `sat-<date>-<staffId>`.
+ * @typedef {{id:string, date:string, programId:string, absentStaffId:string|null, coverStaffId:string, note:string, status:'active'|'cancelled', by:string, at:string}} CoverAssignment
+ *   Who covers a programme on a day (v9), id `cov-<date>-<programId>`.
  * @typedef {{id:string, ts:string, actorRole:string, actorId:string, entity:string, entityId:string, action:string, summary:string}} AuditRow
  * @typedef {{invoice:Object<string,number>, receipt:Object<string,number>, refund:Object<string,number>}} Counters
  * @typedef {{schemaVersion:number, rev:number, school:School, academicYears:AcademicYear[], programs:Program[],
@@ -184,7 +202,8 @@ export const SCHEMA_VERSION = 8; // v2 (Phase 3): learning collections, consents
  *   evaluations:Evaluation[], signatures:Signature[], noticeFiles:NoticeFile[], paymentClaims:PaymentClaim[], ptmSlots:PtmSlot[],
  *   leaveTypes:LeaveType[], staffLeaveRequests:StaffLeaveRequest[], leaveAdjustments:LeaveAdjustment[],
  *   medAuthorisations:MedAuthorisation[], medDoses:MedDose[], staffDocuments:StaffDocument[],
- *   enquiries:Enquiry[], inventoryItems:InventoryItem[], inventoryMovements:InventoryMovement[]}} Db
+ *   enquiries:Enquiry[], inventoryItems:InventoryItem[], inventoryMovements:InventoryMovement[],
+ *   incidents:Incident[], slips:Slip[], slipReplies:SlipReply[], menuWeeks:MenuWeek[], staffAttendance:StaffAttendance[], coverAssignments:CoverAssignment[]}} Db
  * @typedef {{role:'admin'|'teacher'|'accountant'|'driver'|'parent'|'system', id:string}} Actor
  * @typedef {{actor:Actor, now:string, today:string}} Ctx  now = ISO timestamp, today = local 'YYYY-MM-DD'
  */
@@ -198,6 +217,7 @@ export const COLLECTIONS = [
   'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles', 'paymentClaims', 'ptmSlots',
   'leaveTypes', 'staffLeaveRequests', 'leaveAdjustments', 'medAuthorisations', 'medDoses', 'staffDocuments',
   'enquiries', 'inventoryItems', 'inventoryMovements',
+  'incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments',
 ];
 /** Collections added by schema v5 (migrate() gives an older document empty lists). */
 export const V5_COLLECTIONS = ['evaluations', 'signatures', 'noticeFiles', 'paymentClaims', 'ptmSlots'];
@@ -207,6 +227,8 @@ export const V6_COLLECTIONS = ['leaveTypes', 'staffLeaveRequests', 'leaveAdjustm
 export const V7_COLLECTIONS = ['medAuthorisations', 'medDoses', 'staffDocuments'];
 /** Collections added by schema v8 (admissions enquiries, inventory). */
 export const V8_COLLECTIONS = ['enquiries', 'inventoryItems', 'inventoryMovements'];
+/** Collections added by schema v9 (incidents, permission slips, weekly menu, staff attendance and cover). */
+export const V9_COLLECTIONS = ['incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments'];
 /** School settings added by schema v5 (null until the principal sets them). */
 export const V5_SCHOOL_KEYS = ['reportFooter', 'directorName', 'privacyContact', 'officeHours', 'upi'];
 

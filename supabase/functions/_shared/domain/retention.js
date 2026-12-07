@@ -25,7 +25,7 @@ export const CATEGORIES = { photos: 'photosMonthsAfterLeaving', observations: 'o
   attendance: 'attendanceMonthsAfterLeaving', messages: 'messagesMonthsAfterLeaving' };
 /** Collections whose rows a retention purge may delete (the server's persist allow-list matches). */
 export const PURGEABLE = ['observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'evaluations', 'attendance', 'messages', 'leaveRequests', 'pickups', 'pickupContacts', 'ptmSlots',
-  'medAuthorisations', 'medDoses', 'enquiries'];
+  'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies'];
 /** Where each collection added after Phase 3 stands under retention: a category (deleted after a child leaves) or why it is kept. */
 export const RETENTION_COVERAGE = {
   leaveRequests: 'attendance', pickupContacts: 'attendance', pickups: 'attendance',
@@ -38,6 +38,11 @@ export const RETENTION_COVERAGE = {
   staffDocuments: 'kept: staff data, not a child\'s; a removed row stays marked removed (owner decision pending on a period)',
   enquiries: 'fixed rule: deleted 30 days after closing as declined or withdrawn, or after 12 months untouched; an admitted one keeps only the link',
   inventoryItems: 'kept: school property, no personal data', inventoryMovements: 'kept: school property records, no personal data',
+  incidents: 'attendance', slipReplies: 'attendance',
+  slips: 'kept: the school\'s requests (title, details, dates), no child data; the answers are slipReplies',
+  menuWeeks: 'kept: the school\'s menus, no personal data',
+  staffAttendance: 'kept: staff data, not a child\'s (owner decision pending on a period, as staff documents)',
+  coverAssignments: 'kept: staff data, not a child\'s (owner decision pending on a period)',
 };
 
 /** 'YYYY-MM-DD' + n months, the day clamped to the month's end (31-Jan + 1 → 28/29-Feb). */
@@ -98,7 +103,7 @@ export function retentionPlan(db, today) {
     if (cat === 'diary') { put('diaryEntries', of('diaryEntries').map(x => x.id)); put('reports', of('reports').map(x => x.id)); put('evaluations', of('evaluations').map(x => x.id)); }
     if (cat === 'attendance') {
       put('attendance', of('attendance').map(x => `${x.date}|${x.studentId}`));
-      for (const c of ['leaveRequests', 'pickups', 'pickupContacts', 'medDoses', 'medAuthorisations']) put(c, of(c).map(x => x.id));
+      for (const c of ['leaveRequests', 'pickups', 'pickupContacts', 'medDoses', 'medAuthorisations', 'incidents', 'slipReplies']) put(c, of(c).map(x => x.id));
       put('ptmSlots', (db.ptmSlots || []).filter(x => x.booking && ids.has(x.booking.studentId)).map(x => x.id));
     }
     if (cat === 'messages') {
