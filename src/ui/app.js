@@ -76,6 +76,11 @@ const ROUTES = [
   { pattern: '/staff-documents', roles: ['admin', 'teacher', 'accountant', 'driver'], load: () => import('./screens/staff-docs.js') },
   { pattern: '/admissions', roles: ['admin', 'accountant'], load: () => import('./screens/admissions.js') },
   { pattern: '/inventory', roles: ['admin', 'teacher', 'accountant'], load: () => import('./screens/inventory.js') },
+  // Phase 5 (schema v9)
+  { pattern: '/incidents', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/incidents.js') },
+  { pattern: '/slips', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/slips.js') },
+  { pattern: '/menu', roles: ['admin', 'teacher', 'accountant', 'parent'], load: () => import('./screens/menu.js') },
+  { pattern: '/staff-attendance', roles: ['admin', 'teacher', 'accountant', 'driver'], load: () => import('./screens/staff-attendance.js') },
   { pattern: '/account', roles: ALL, demoRoles: ALL, load: () => import('./screens/account.js') },
   // ---- real app only (the demo has no such routes) ----
   { pattern: '/privacy', roles: ALL, realOnly: true, load: () => import('./privacy.js') },

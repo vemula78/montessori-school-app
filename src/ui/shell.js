@@ -26,6 +26,11 @@ const N = {
   myDocs: { path: '/staff-documents', label: 'My documents', icon: 'shield', short: 'Documents' },
   admissions: { path: '/admissions', label: 'Admissions', icon: 'users' },
   inventory: { path: '/inventory', label: 'Inventory', icon: 'check' },
+  incidents: { path: '/incidents', label: 'Incidents', icon: 'shield' },
+  slips: { path: '/slips', label: 'Permission slips', icon: 'check', short: 'Slips' },
+  menu: { path: '/menu', label: 'Menu', icon: 'book' },
+  staffAttendance: { path: '/staff-attendance', label: 'Staff attendance', icon: 'users', short: 'Staff' },
+  myAttendance: { path: '/staff-attendance', label: 'My attendance', icon: 'check' },
   setup: { path: '/setup', label: 'Staff, classes & routes', icon: 'gear', short: 'Set-up' },
   administration: { path: '/admin', label: 'Administration', icon: 'users', short: 'Admin' },
   settings: { path: '/settings', label: 'Settings', icon: 'gear' },
@@ -35,11 +40,11 @@ const N = {
 };
 
 export const NAV = {
-  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'analytics', 'audit', 'children', 'admissions', 'inventory', 'setup', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
-  teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'inventory', 'myLeave', 'myDocs'],
-  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'analytics', 'calendar', 'admissions', 'inventory', 'myLeave', 'myDocs', 'audit'],
-  parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees', 'medication'],
-  driver: ['home', 'trip', 'calendar', 'myLeave', 'myDocs'],
+  admin: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'bus', 'fees', 'structures', 'reports', 'analytics', 'audit', 'children', 'admissions', 'inventory', 'incidents', 'slips', 'menu', 'setup', 'staffAttendance', 'staffLeave', 'staffDocs', 'myLeave', 'administration', 'settings'],
+  teacher: ['home', 'notices', 'messages', 'calendar', 'attendance', 'diary', 'pickup', 'medication', 'learning', 'evaluations', 'inventory', 'incidents', 'slips', 'menu', 'myAttendance', 'myLeave', 'myDocs'],
+  accountant: ['home', 'fees', 'messages', 'structures', 'reports', 'analytics', 'calendar', 'admissions', 'inventory', 'menu', 'myAttendance', 'myLeave', 'myDocs', 'audit'],
+  parent: ['home', 'notices', 'messages', 'diary', 'learning', 'bus', 'fees', 'medication', 'incidents', 'slips', 'menu'],
+  driver: ['home', 'trip', 'calendar', 'myAttendance', 'myLeave', 'myDocs'],
 };
 
 // Extra rail items in the real app, inserted before the named existing item. The demo's menus are left exactly as they were.
@@ -52,9 +57,10 @@ export const isTouchRole = (role) => role === 'parent' || role === 'driver';
 // Teachers keep the rail on a wide screen but get the bottom tab bar on a phone: seven tabs fit in one row, so the
 // calendar stays in the rail and on the home page (Coming up), and Progress Reports in the rail and on Learning.
 const PHONE_TABS = (role) => role === 'teacher';
-const PHONE_TAB_SKIP = new Set(['/calendar', '/evaluations', '/my-leave', '/medication', '/staff-documents', '/inventory']);
-// A parent's phone tab bar keeps its seven tabs: Medicines opens from each child's card on the home page.
-const TOUCH_TAB_SKIP = { parent: new Set(['/medication']) };
+const PHONE_TAB_SKIP = new Set(['/calendar', '/evaluations', '/my-leave', '/medication', '/staff-documents', '/inventory', '/incidents', '/slips', '/menu', '/staff-attendance']);
+// A parent's phone tab bar keeps its seven tabs: Medicines opens from each child's card on the home page; incidents,
+// permission slips and the menu from the home page's banners and links (Phase 5). A driver's My attendance stays in the menu.
+const TOUCH_TAB_SKIP = { parent: new Set(['/medication', '/incidents', '/slips', '/menu']), driver: new Set(['/staff-attendance']) };
 export function navFor(role, real = false, { noBus = false } = {}) {
   const keys = [...(NAV[role] || ['home'])];
   if (role === 'parent' && noBus) keys.splice(keys.indexOf('bus'), 1, 'calendar'); // no child on a route: the calendar every family needs
