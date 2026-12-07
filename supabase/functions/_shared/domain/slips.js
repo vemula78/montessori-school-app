@@ -3,7 +3,7 @@
 // audience (the whole school, or programmes), the kind (permission: Yes/No per child, an answer is required; RSVP: how
 // many will attend, an optional note) and a reply-by date. A parent answers per child and may change the answer until the
 // reply-by date (inclusive). Staff read a per-child table (yes / no / no reply, the family's phone for no reply: a tel:
-// link, never WhatsApp) and print it. Parents read only requests that target their children, and their own answers.
+// link, never a messaging app) and print it. Parents read only requests that target their children, and their own answers.
 // slipReplies ids are `slr-<slipId>-<studentId>`: one answer per child, the latest wins.
 
 import { fail, newId } from './ids.js';
