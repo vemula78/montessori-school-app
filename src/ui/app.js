@@ -3,7 +3,7 @@ import { api } from '../api/index.js';
 import { parseHash, matchRoute, go, setQuery, href, startRouter } from './router.js';
 import { renderShell, markActive, setBadges, curatePersonas } from './shell.js';
 import * as runner from './sim-runner.js';
-import { esc, banner, announcementBanner, offlineBanner, empty, toast, onQuotaError, downloadText, readFileText, attempt, errMessage } from './components.js';
+import { esc, banner, announcementBanner, offlineBanner, empty, toast, onQuotaError, downloadText, readFileText, attempt, errMessage, confirmDialog } from './components.js';
 import { isRealMode } from './mode.js';
 import { todayISO } from '../domain/dates.js';
 import { renderLogin, renderBlocked } from './login.js';
@@ -240,7 +240,15 @@ function showInto(el, html) { el.innerHTML = html; }
 // ---- real app: sign-in, invite, consent gate -----------------------------------------
 let gateOk = false;
 
+// register marks waiting on this phone (real app, api.sync) are deleted with the sign-in: say how many and ask first
+async function okToLoseMarks() {
+  const n = await api.sync.unsent().catch(() => 0);
+  if (!n) return true;
+  return confirmDialog('Sign out and delete unsent marks?', `${n} attendance mark${n === 1 ? '' : 's'} saved on this phone ${n === 1 ? 'has' : 'have'} not reached the school yet. Signing out deletes ${n === 1 ? 'it' : 'them'}.`, { okLabel: 'Sign out and delete', kind: 'danger' });
+}
+
 async function signOutNow() {
+  if (!(await okToLoseMarks())) return;
   if (runner.isRunning()) runner.stop('Trip recording stopped because you signed out.');
   await attempt(() => api.auth.signOut());
   clearSlips(); // issued invite codes are shown once and must not outlive the sign-in that issued them
@@ -466,7 +474,7 @@ async function boot() {
       // patchy data at start-up: Try again, and one more attempt by itself when the connection comes back
       const again = () => { window.removeEventListener('online', again); boot(); };
       window.addEventListener('online', again);
-      renderBlocked(root, 'unavailable', { error: e, onRetry: again, onSignOut: async () => { await attempt(() => api.auth.signOut()); again(); } });
+      renderBlocked(root, 'unavailable', { error: e, onRetry: again, onSignOut: async () => { if (!(await okToLoseMarks())) return; await attempt(() => api.auth.signOut()); again(); } });
       return;
     }
     root.innerHTML = `<div class="main">${banner('bad', `<strong>The app could not start.</strong> ${esc(errMessage(e))}`)}</div>`;

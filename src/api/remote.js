@@ -10,6 +10,8 @@
 // A snapshot response is applied only if it is the newest and the signed-in user has not changed meanwhile.
 // Photos: the upload goes to the one path the command function signed; a photo is viewed by asking the function for a
 // 120-second signed path and fetching it here at once — the URL never leaves this file (only the Blob does).
+// Offline register (offline-queue.js): an attendance.mark that cannot reach the server (OFFLINE twice) is kept in this
+// page's IndexedDB and sent later with the same request id, in queue order; nothing else is ever queued.
 
 import { todayISO, nowISO, addDays, setBusinessZone, IST_OFFSET_MIN } from '../domain/dates.js';
 import * as T from '../domain/transport.js';
@@ -24,6 +26,7 @@ import { evaluationPrintView } from '../domain/evaluations.js';
 import { fileProblem } from '../domain/files.js';
 import { SIGNATURE_MIMES, SIGNATURE_MAX_BYTES, SIGNATURE_MAX_EDGE } from '../domain/signatures.js';
 import { NOTICE_FILE_MIMES, NOTICE_FILE_MAX_BYTES } from '../domain/notice-files.js';
+import { createOfflineQueue, indexedDbQueueStore, memoryQueueStore, queueableArgs, QUEUED_COMMANDS } from './offline-queue.js';
 
 /** base64 of bytes (browser: btoa over binary chunks). */
 function toBase64(bytes) {
@@ -32,8 +35,8 @@ function toBase64(bytes) {
   return btoa(s);
 }
 
-/** deps.sb / deps.call: test doubles for the supabase client and the function caller (tests only). */
-export async function createRemoteApi(config, { createSurface, ApiError, toApiError, op, inspectUpload, sb: sbTest = null, call: callTest = null }) {
+/** deps.sb / deps.call / deps.queueStore: test doubles for the supabase client, the function caller and the offline queue's store (tests only). */
+export async function createRemoteApi(config, { createSurface, ApiError, toApiError, op, inspectUpload, sb: sbTest = null, call: callTest = null, queueStore = null }) {
   setBusinessZone(IST_OFFSET_MIN);
   const sb = sbTest || await makeClient(config);
   const call = callTest || functionCaller(sb, config, ApiError);
@@ -105,7 +108,52 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     if (!snap.persona) throw new ApiError('NOT_ALLOWED', snap.status === 'signedOut' ? 'Please sign in' : 'This sign-in is not linked to the school yet');
     return snap.persona;
   }
+  // ---------------- offline register queue ----------------
+  const queue = createOfflineQueue({
+    store: queueStore || (() => indexedDbQueueStore().catch(e => { console.error('offline register kept in memory only:', e && e.message); return memoryQueueStore(); })),
+    send: item => call('command', { name: item.name, args: item.args, requestId: item.requestId }),
+    userId: async () => { const u = await sessionUser(); return u ? u.id : null; },
+    now: () => nowISO(clock()),
+  });
+  const reloadAfter = async () => { try { await refresh(); } catch (e) { console.error('saved, but the refetch failed:', toApiError(e)); } };
+  /** Send what waits; the snapshot is reloaded when something was recorded (or parked as could-not-send). */
+  const flushQueue = async ({ reload = true } = {}) => {
+    const r = await queue.flush();
+    if (reload && (r.sent || r.refused || r.droppedOtherUser)) await reloadAfter();
+    return r;
+  };
+  // the args are reduced before the first attempt, so a later resend is byte-for-byte the same request (the server
+  // replays a committed request id only for the same args)
+  const queuedCommand = async (name, args, reload) => {
+    const body = { name, args: queueableArgs(name, args), requestId: newRequestId() };
+    const user = await sessionUser();
+    const waiting = { queued: true, requestId: body.requestId, input: Array.isArray(body.args[1]) ? body.args[1].length : 0 };
+    const behind = async () => {
+      await queue.enqueue({ ...body, by: user.id });
+      const r = await flushQueue({ reload });
+      const o = r.outcomes.get(body.requestId);
+      if (!o) return waiting;
+      if (o.ok) return o.value.result;
+      await queue.forget(body.requestId); // refused while the teacher is looking: reported now, not parked
+      throw o.error;
+    };
+    // older marks still wait: this one goes behind them, so a later mark never overtakes an earlier one
+    if (user && await queue.hasPending()) return behind();
+    let r;
+    try { r = await call('command', body); } catch (e) {
+      if (!e || e.code !== 'OFFLINE') throw e;
+      try { r = await call('command', body); } catch (e2) {
+        if (!e2 || e2.code !== 'OFFLINE' || !user) throw e2;
+        await queue.enqueue({ ...body, by: user.id }); // sent on the next online / visible / Send now
+        return waiting;
+      }
+    }
+    if (reload) await reloadAfter();
+    return r.result;
+  };
+
   const command = async (name, args, { reload = true } = {}) => {
+    if (QUEUED_COMMANDS.includes(name)) return queuedCommand(name, args, reload);
     const body = { name, args, requestId: newRequestId() };
     let r;
     try { r = await call('command', body); } catch (e) {
@@ -405,13 +453,16 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
       await refresh();
       return statusNow();
     }),
+    /** → {discardedMarks}: register marks on this device that had not reached the school are deleted with the sign-in. */
     signOut: op(async () => {
+      const discardedMarks = await queue.clear();
       gen++;
       shownUserId = null;
       if (stopNudges) { stopNudges(); stopNudges = null; }
       await sb.auth.signOut();
       snap = SIGNED_OUT();
       emit();
+      return { discardedMarks };
     }),
     // optional password (the email code stays the default), sign out everywhere, two-step sign-in: remote-admin.js
     signInWithPassword: (...a) => adminRemote.passwords.signInWithPassword(...a),
@@ -519,7 +570,25 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     clear() { auth.signOut().catch(e => console.error(e)); },
   };
 
-  const onFocus = () => { if (document.visibilityState === 'visible' && snap.status === 'active') refresh().catch(e => console.error(toApiError(e))); };
+  // ---------------- offline register: what the register screen reads (UI reaches the queue only through api.sync) ----------------
+  const sync = {
+    /** [{id, date, marks:[{studentId, status}], queuedAt}] waiting on this phone, oldest first (this sign-in's only). */
+    pending: op(() => queue.pending()),
+    /** [{id, date, marks, queuedAt, failedAt, code, reason}] the server refused; never retried automatically. */
+    failed: op(() => queue.failed()),
+    /** → {sent, refused, waiting, droppedOtherUser} */
+    sendNow: op(async () => { const { sent, refused, waiting, droppedOtherUser } = await flushQueue(); return { sent, refused, waiting, droppedOtherUser }; }),
+    /** discard(id) → true when that could-not-send item was removed. */
+    discard: op(id => queue.discard(id)),
+    /** child marks on this phone not recorded by the school (waiting + could not send): what a sign-out would delete. */
+    unsent: op(() => queue.unsent()),
+  };
+
+  // the tab is visible again or the connection is back: send what waits, then reload what is on screen
+  const onFocus = () => {
+    if (document.visibilityState !== 'visible' || snap.status !== 'active') return;
+    flushQueue({ reload: false }).catch(e => console.error(toApiError(e))).finally(() => refresh().catch(e => console.error(toApiError(e))));
+  };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFocus);
   if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', onFocus); // the connection is back
   // a sign-out, or a session that now belongs to another user (SIGNED_IN / USER_UPDATED from another tab or client),
@@ -540,7 +609,10 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     mode: 'supabase',
     ready() {
       if (!readyPromise) {
-        readyPromise = refresh().then(() => undefined);
+        readyPromise = refresh().then(() => {
+          // marks left on this phone from an earlier visit go out as soon as the app opens signed in
+          if (snap.status === 'active') flushQueue().catch(e => console.error(toApiError(e)));
+        });
         readyPromise.catch(() => { readyPromise = null; });
       }
       return readyPromise;
@@ -556,6 +628,7 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     auth, consent, push, import: imports, reminders, curriculum, observations, progress, reports, photos, rights, oversight,
     school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
+    sync,
     _supabase: sb,
   };
   return api;
