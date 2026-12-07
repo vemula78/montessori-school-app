@@ -27,7 +27,7 @@ export function guardianExport(db, guardianId, { full = false, photoOk = () => f
   return {
     exportedFor: guardianId,
     note: 'Personal data held by the school app for this guardian and their children. Fee records are retained as the law requires.',
-    guardian: { id: g.id, firstName: g.firstName, lastName: g.lastName, relation: g.relation, phone: g.phone, email: g.email },
+    guardian: { id: g.id, firstName: g.firstName, lastName: g.lastName, relation: g.relation, phone: g.phone, email: g.email, altPhone: g.altPhone ?? '', address: g.address ?? '' },
     children: kids.map(k => ({ id: k.id, firstName: k.firstName, lastName: k.lastName, dob: k.dob, admissionNo: k.admissionNo, programId: k.programId, status: k.status, routeId: k.routeId, stopId: k.stopId, healthNotes: k.healthNotes ?? null, healthAlerts: k.healthAlerts ?? null, level: k.level ?? null })),
     invoices: db.invoices.filter(mine).map(i => ({ ...i, ...invoiceAmounts(db, i) })),
     payments: db.payments.filter(mine),
@@ -57,6 +57,8 @@ export function guardianExport(db, guardianId, { full = false, photoOk = () => f
     // to permission slips / RSVPs with the request each answers
     incidentReports: (db.incidents || []).filter(r => mine(r) && (full || r.sharedAt)),
     permissionSlipAnswers: (db.slipReplies || []).filter(mine).map(r => { const s = byId(db.slips || [], r.slipId); return { ...r, request: s ? { title: s.title, kind: s.kind, eventDate: s.eventDate, replyBy: s.replyBy } : null }; }),
+    // schema v10: the guardian's requests to change their contact details (kept 90 days after the decision)
+    contactRequests: (db.contactRequests || []).filter(r => r.guardianId === guardianId),
     meetingBookings: (db.ptmSlots || []).filter(x => x.booking && ids.has(x.booking.studentId)).map(x => ({ slotId: x.id, eventId: x.eventId, date: x.date, start: x.start, end: x.end, studentId: x.booking.studentId, bookedAt: x.booking.bookedAt })),
     ...(full ? {} : { learningNote: 'Notes the teacher has not shared, progress records and draft reports (termly and annual) are given by the principal on a written request.' }),
     consents: (db.consents || []).filter(c => c.guardianId === guardianId),

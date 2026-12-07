@@ -147,23 +147,34 @@ export function listDataRequests(db, p) {
 
 // ---------------------------------------------------------------- guardian corrections (the data-rights "correction" desk)
 
-const GUARDIAN_FIELDS = ['firstName', 'lastName', 'phone', 'relation'];
-/** Correct a guardian's name, phone or relation (principal). The sign-in email changes only through the account desk. */
-export function updateGuardian(db, { guardianId, ...patch } = {}, ctx) {
-  const g = byId(db.guardians, guardianId);
-  if (!g) fail('NOT_FOUND', 'Guardian not found');
-  if (/^Erased-\d+$/.test(g.firstName)) fail('VALIDATION', 'This guardian was erased; the record cannot be filled in again');
+export const GUARDIAN_FIELDS = ['firstName', 'lastName', 'phone', 'relation', 'altPhone', 'address'];
+export const ADDRESS_MAX = 200;
+/**
+ * The checked, trimmed values of a guardian patch: the same rules for the principal's correction and a parent's contact
+ * request (schema v10). Phones: digits, spaces or dashes; a postal address up to ADDRESS_MAX characters.
+ */
+export function cleanGuardianPatch(patch) {
   const keys = Object.keys(patch);
   if (!keys.length) fail('VALIDATION', 'Nothing to change');
   for (const k of keys) if (!GUARDIAN_FIELDS.includes(k)) fail('VALIDATION', `Unknown field: ${k}`);
   const next = {};
   for (const k of keys) {
     const v = String(patch[k] ?? '').trim();
+    const max = k === 'address' ? ADDRESS_MAX : 80;
     if (k === 'firstName' && !v) fail('VALIDATION', 'The first name is required');
-    if (v.length > 80) fail('VALIDATION', `${k} is longer than 80 characters`);
-    if (k === 'phone' && v && !/^\+?[0-9][0-9 -]{5,19}$/.test(v)) fail('VALIDATION', 'Enter the phone number with digits, spaces or dashes only');
+    if (v.length > max) fail('VALIDATION', `${k} is longer than ${max} characters`);
+    if ((k === 'phone' || k === 'altPhone') && v && !/^\+?[0-9][0-9 -]{5,19}$/.test(v)) fail('VALIDATION', 'Enter the phone number with digits, spaces or dashes only');
     next[k] = v;
   }
+  return next;
+}
+/** Correct a guardian's name, phone, alternate phone, postal address or relation (principal). The sign-in email changes only through the account desk. */
+export function updateGuardian(db, { guardianId, ...patch } = {}, ctx) {
+  const g = byId(db.guardians, guardianId);
+  if (!g) fail('NOT_FOUND', 'Guardian not found');
+  if (/^Erased-\d+$/.test(g.firstName)) fail('VALIDATION', 'This guardian was erased; the record cannot be filled in again');
+  const next = cleanGuardianPatch(patch);
+  const keys = Object.keys(next);
   const changed = keys.filter(k => next[k] !== (g[k] ?? ''));
   Object.assign(g, next);
   // field names only: the audit log carries ids, never the personal values

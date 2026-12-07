@@ -364,8 +364,8 @@ test('admin.invites reports the redeeming user\'s current status (redeemedUserSt
 
 // ---------------------------------------------------------------- revision guards across slices (#13)
 test('#13 a write to a collection another slice also writes guards that slice too', () => {
-  assert.deepEqual(guardSlices('ledger', ['guardians', 'students']), ['account', 'erasure', 'health']); // wave 2: health.set writes students too
-  assert.deepEqual(guardSlices('account', ['guardians', 'invites']), ['erasure', 'ledger']);
+  assert.deepEqual(guardSlices('ledger', ['guardians', 'students']), ['account', 'contacts', 'erasure', 'health']); // schema v10: an approved contact request writes guardians // wave 2: health.set writes students too
+  assert.deepEqual(guardSlices('account', ['guardians', 'invites']), ['contacts', 'erasure', 'ledger']);
   assert.ok(guardSlices('ledger', ['staff']).includes('account'), 'staff role changes move app_users (account)');
   assert.deepEqual(guardSlices('ledger', ['payments', 'invoices']), []);
   // retention.purge (Phase 3) deletes messages, so a message write also moves the retention revision (and vice versa)

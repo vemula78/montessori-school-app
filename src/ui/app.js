@@ -22,8 +22,9 @@ const ALL = ['admin', 'teacher', 'accountant', 'parent', 'driver'];
 
 const ROUTES = [
   { pattern: '/home', roles: ALL, load: () => import('./screens/home.js') },
-  { pattern: '/notices', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/notices.js') },
-  { pattern: '/notices/:id', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/notices.js') },
+  { pattern: '/notices', roles: ['admin', 'teacher', 'accountant', 'driver', 'parent'], load: () => import('./screens/notices.js') },
+  { pattern: '/contact-details', roles: ['admin', 'parent'], load: () => import('./screens/contact-requests.js') },
+  { pattern: '/notices/:id', roles: ['admin', 'teacher', 'accountant', 'driver', 'parent'], load: () => import('./screens/notices.js') },
   { pattern: '/messages', roles: ['admin', 'teacher', 'parent', 'accountant'], load: () => import('./screens/threads.js') },
   { pattern: '/messages/:id', roles: ['admin', 'teacher', 'parent', 'accountant'], load: () => import('./screens/threads.js') },
   { pattern: '/ptm', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/ptm.js') },

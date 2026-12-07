@@ -78,6 +78,13 @@ FIXTURE.v9 = {
 };
 /** Table of each v9 fixture collection. */
 export const V9_TABLES = { coverAssignments: 'cover_assignments' };
+// schema v10 (0016): an open contact-details request of grd-02 (the consented parent; the seed's is another family's)
+FIXTURE.v10 = {
+  contactRequests: [{ id: 'ctr-matrix-1', guardianId: 'grd-02', changes: { altPhone: '+91-90000-00398' }, status: 'open', filedAt: '2026-10-01T05:00:00.000Z',
+    decidedAt: null, decidedBy: null, reason: null }],
+};
+/** Table of each v10 fixture collection. */
+export const V10_TABLES = { contactRequests: 'contact_requests' };
 /** Table of each care collection (scripts/permissions-sql.mjs inserts FIXTURE.care there). */
 export const CARE_TABLES = { leaveRequests: 'leave_requests', pickupContacts: 'pickup_contacts', pickups: 'pickups' };
 /** Table of each v5 fixture collection. */
@@ -177,10 +184,20 @@ export const PERMISSIONS = {
       js: { kind: 'read', name: 'slipReplies' }, sql: 'select count(*) from public.slip_replies' },
     { key: 'weekly_menu', label: 'Weekly menu', allow: row(Y, N, Y, Y, N, Y, N),
       js: { kind: 'read', name: 'menuWeeks' }, sql: 'select count(*) from public.menu_weeks' },
-    { key: 'staff_attendance_own', label: 'Their own staff attendance', allow: row(Y, N, Y, Y, Y, N, N),
+    { key: 'staff_attendance_own', label: 'Their own staff attendance record (with notes and corrections)', allow: row(Y, N, Y, N, Y, N, N),
       js: { kind: 'read', name: 'ownStaffAttendance' }, sql: "select count(*) from public.staff_attendance where staff_id = coalesce(app.my_staff_id(), '')" },
-    { key: 'staff_attendance_others', label: "Other staff members' attendance", allow: row(Y, N, N, Y, N, N, N),
+    { key: 'staff_attendance_others', label: "Other staff members' attendance records (with notes and corrections)", allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'read', name: 'otherStaffAttendance' }, sql: "select count(*) from public.staff_attendance where staff_id <> coalesce(app.my_staff_id(), '')" },
+    { key: 'staff_attendance_days', label: 'Staff attendance days for the monthly counts (date and status only)', allow: row(Y, N, N, Y, N, N, N),
+      js: { kind: 'read', name: 'staffAttendanceDays' }, sql: 'select count(*) from public.staff_attendance_days' },
+    { key: 'staff_circulars', label: 'Staff circulars (the principal all; staff those sent to them)', allow: row(Y, N, Y, Y, Y, N, N),
+      js: { kind: 'read', name: 'staffCirculars' }, sql: "select count(*) from public.notices where doc->'audience'->>'scope' = 'staff'" },
+    { key: 'scheduled_notices', label: 'Scheduled notices not yet sent (written by the principal)', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'read', name: 'scheduledNotices' }, sql: "select count(*) from public.notices where doc->>'sendAt' is not null and doc->>'sentAt' is null" },
+    { key: 'contact_requests_own', label: "Requests to change contact details (a parent their own; the principal grd-02's)", allow: row(Y, N, N, N, N, Y, N),
+      js: { kind: 'read', name: 'ownContactRequests' }, sql: "select count(*) from public.contact_requests where guardian_id = coalesce(app.my_guardian_id(), 'grd-02')" },
+    { key: 'contact_requests_others', label: "Other families' requests to change contact details", allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'read', name: 'otherContactRequests' }, sql: "select count(*) from public.contact_requests where guardian_id <> coalesce(app.my_guardian_id(), 'grd-02')" },
     { key: 'cover_all', label: 'Substitute cover assignments (all)', allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'read', name: 'coverAll' }, sql: 'select count(*) from public.cover_assignments' },
     { key: 'curriculum', label: 'Curriculum', allow: row(Y, N, Y, N, N, N, N),
@@ -222,6 +239,14 @@ export const PERMISSIONS = {
       js: { kind: 'command', name: 'staffAttendance.mark', args: [{}] }, sql: null },
     { key: 'staff_check_in', label: 'Check themself in', allow: row(Y, N, Y, Y, Y, N, N),
       js: { kind: 'command', name: 'staffAttendance.checkIn', args: [{}] }, sql: null },
+    { key: 'send_staff_circular', label: 'Send a staff circular', allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'notices.send', args: [{ title: 'x', body: 'x', audience: { scope: 'staff' } }] }, sql: null },
+    { key: 'schedule_programme_notice', label: 'Schedule a notice to Primary A families', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'notices.send', args: [{ title: 'x', body: 'x', audience: { scope: 'program', programIds: ['prog-primary-a'] }, sendAt: '2099-01-05T09:00' }] }, sql: null },
+    { key: 'request_contact_change', label: 'Ask to change their own phone or address', allow: row(N, N, N, N, N, Y, N),
+      js: { kind: 'command', name: 'contacts.request', args: [{ altPhone: '+91-90000-00397' }] }, sql: null },
+    { key: 'decide_contact_change', label: "Approve or decline a family's contact-details request", allow: row(Y, N, N, N, N, N, N),
+      js: { kind: 'command', name: 'contacts.approve', args: ['$contactRequest'] }, sql: null },
     { key: 'assign_cover', label: 'Assign substitute cover', allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'command', name: 'cover.assign', args: [{}] }, sql: null },
     { key: 'record_payment', label: 'Record a payment', allow: row(Y, N, N, Y, N, N, N),
@@ -325,8 +350,16 @@ const READS = {
     || (p.role === 'parent' && anyOf(db.students, s => p.studentIds.includes(s.id) && (!sl.programIds.length || sl.programIds.includes(s.programId))))),
   slipReplies: (db, p) => anyOf(db.slipReplies, r => learner(p, r.studentId)),
   menuWeeks: (db, p) => (['admin', 'teacher', 'accountant'].includes(p.role) || (p.role === 'parent' && p.studentIds.length > 0)) && (db.menuWeeks || []).length > 0,
-  ownStaffAttendance: (db, p) => ['admin', 'teacher', 'accountant', 'driver'].includes(p.role) && anyOf(db.staffAttendance, a => a.staffId === p.staffId),
-  otherStaffAttendance: (db, p) => STAFF_SEES_ALL.includes(p.role) && anyOf(db.staffAttendance, a => a.staffId !== p.staffId),
+  // 0016: the accountant reads no staff_attendance row (their counts come from staff_attendance_days)
+  ownStaffAttendance: (db, p) => ['admin', 'teacher', 'driver'].includes(p.role) && anyOf(db.staffAttendance, a => a.staffId === p.staffId),
+  otherStaffAttendance: (db, p) => p.role === 'admin' && anyOf(db.staffAttendance, a => a.staffId !== p.staffId),
+  // schema v10
+  staffAttendanceDays: (db, p) => STAFF_SEES_ALL.includes(p.role) && (db.staffAttendance || []).length > 0,
+  staffCirculars: (db, p) => anyOf(db.notices, n => n.audience.scope === 'staff' && (p.role === 'admin'
+    || (['teacher', 'accountant', 'driver'].includes(p.role) && anyOf(db.noticeStaffReceipts, r => r.noticeId === n.id && r.staffId === p.staffId)))),
+  scheduledNotices: (db, p) => anyOf(db.notices, n => n.sendAt && !n.sentAt && (p.role === 'admin' || (p.role === 'teacher' && n.createdBy === p.staffId))),
+  ownContactRequests: (db, p) => anyOf(db.contactRequests, r => (p.role === 'admin' ? r.guardianId === 'grd-02' : p.role === 'parent' && r.guardianId === p.guardianId)),
+  otherContactRequests: (db, p) => p.role === 'admin' && anyOf(db.contactRequests, r => r.guardianId !== 'grd-02'),
   coverAll: (db, p) => p.role === 'admin' && (db.coverAssignments || []).length > 0,
   curriculum: (db, p) => ['admin', 'teacher'].includes(p.role) && db.presentations.length > 0,
   busPositions: (db, p) => anyOf(db.trips, t => (t.positions || []).length > 0 && (STAFF_SEES_ALL.includes(p.role)
@@ -342,6 +375,7 @@ const PICKS = {
   $incident: db => db.incidents[0]?.id ?? 'inc-none',
   $sharedIncident: db => db.incidents.find(r => r.studentId === 'stu-04' && r.sharedAt)?.id ?? 'inc-none',
   $schoolSlip: db => db.slips.find(sl => !sl.programIds.length)?.id ?? 'slp-none',
+  $contactRequest: db => (db.contactRequests || []).find(r => r.status === 'open')?.id ?? 'ctr-none',
 };
 const fill = (v, today, db) => (v === TODAY ? today : typeof v === 'string' && PICKS[v] ? PICKS[v](db) : Array.isArray(v) ? v.map(x => fill(x, today, db))
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, today, db)])) : v);
@@ -382,5 +416,6 @@ export function withFixture(db) {
   for (const [c, rows] of Object.entries(FIXTURE.v5)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
   for (const [c, rows] of Object.entries(FIXTURE.v7)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
   for (const [c, rows] of Object.entries(FIXTURE.v9)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
+  for (const [c, rows] of Object.entries(FIXTURE.v10)) for (const r of rows) if (!db[c].some(x => x.id === r.id)) db[c].push(structuredClone(r));
   return db;
 }

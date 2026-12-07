@@ -57,6 +57,7 @@ export const SECTIONS = [
     'Progress reports: the annual progress report rates your child’s work against the school’s form, with attendance and the teacher’s remarks; it is shown to you once the principal publishes it, with the signatures of the class teachers, the principal and the director printed on it.',
     'Payments and meetings: if you pay fees by UPI from your own bank app and report it in the app, we keep the amount, the bank reference and the date until the office confirms or rejects it; meeting slots you book are kept with your child’s records.',
     'We do not collect Aadhaar numbers or home addresses. For the bus we store only the name of your child’s stop. We take photographs of children only with the photo consent described below.',
+    'If you ask in the app to change your phone number, alternate phone or postal address, the principal checks the request; we keep it, with the answer and any reason, until 90 days after the answer, and an approved change replaces the details we hold (a postal address only if you give one).',
   ] },
   { h: 'Who can see it', p: [
     'Staff see only what their job needs: teachers see their own programme; the accountant sees fees, UPI payment reports and the conversations you start with the fee office; drivers see the children on their own route (without health notes), the dates of their reported absences and the people allowed to receive them. You see only your own children and your own account. Teachers do not see your conversations with the office.',
