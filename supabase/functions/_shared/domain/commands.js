@@ -1734,11 +1734,13 @@ export const SLICES = {
   // the data-rights desk (schema v3); erasure also writes it (anonymise closes the guardian's erasure requests)
   rights: { reads: [...BASE, 'dataRequests', 'erasureRequests', 'consents'], writes: ['dataRequests'] },
   // learning records are loaded per child (hints) except for system sweeps; consents are read for the photo rule
-  // lessonPlans (schema v11): the weekly planner (loaded whole; planner.give records progress through progress.record)
+  // lessonPlans (schema v11): the weekly planner (planner.give records progress through progress.record); the server loads
+  // weeks from 63 days back plus every plan of the learningStudentId child, all with learningAll (migration 0018)
   learning: { reads: [...BASE, 'consents', ...LEARNING, 'lessonPlans'], writes: [...LEARNING, 'lessonPlans'] },
   // the only slice whose command removes rows (retention.purge, system only); persist's allow-list matches PURGEABLE
   retention: { reads: [...BASE, ...LEARNING, 'lessonPlans', 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries', 'incidents', 'slipReplies', 'contactRequests'], writes: RT.PURGEABLE },
-  // schema v4: absences reported in advance, pick-up people and the pick-up log (small tables: loaded whole)
+  // schema v4: absences reported in advance, pick-up people and the pick-up log (loaded whole, except the pick-up log: the
+  // last 30 days on the server, all with attendanceAll, migration 0018; a pick-up is recorded at most 7 days late)
   // ptmSlots (wave 2): meeting slots and their bookings; calendarEvents: the meeting each slot belongs to
   care: { reads: [...BASE, ...CARE, 'calendarEvents'], writes: CARE },
   // school set-up (classes, staff, routes and stops); trips are read only to refuse changes under a running bus
