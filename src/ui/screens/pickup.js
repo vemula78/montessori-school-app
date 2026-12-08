@@ -17,6 +17,13 @@ function collectedName(p, who) {
   return who.guardians.find((g) => g.id === p.personId)?.name || 'a guardian';
 }
 
+// schema v11: the family's pick-up change for a day (late, early, or someone on their list collects), with Seen
+const changeText = (r) => (r.kind === 'collector'
+  ? `${esc(r.kindLabel)}: ${esc(r.contactName || 'a person on the list')}${r.contactRelation ? ` (${esc(r.contactRelation)})` : ''}${r.time ? ` at ${esc(r.time)}` : ''}`
+  : `${esc(r.kindLabel)}${r.kind === 'late' ? ', expected' : ''} at ${esc(r.time)}`);
+const changeHtml = (r, withDate = false) => `<div class="row between"><span><strong>${withDate ? `${fdate(r.date)}, ${esc(r.studentName)}: ` : 'Pick-up change: '}</strong>${changeText(r)}${r.note ? `<br><small>${esc(r.note)}</small>` : ''}</span>
+  ${r.seenAt ? badge('Seen', 'ok') : `<button class="btn sm" data-seen-change="${esc(r.id)}">Mark seen</button>`}</div>`;
+
 const firstName = (n) => String(n || '').split(' ')[0];
 const telOf = (phone) => String(phone || '').replace(/[^\d+]/g, '');
 
@@ -74,13 +81,17 @@ export async function render(ctx) {
   const earliest = addDays(today, -LATE_DAYS);
   const date = isISODate(query.date) && query.date <= today && query.date >= earliest ? query.date : today;
   const students = (await api.people.students({ programId })).filter((s) => s.status === 'active');
-  const [att, recent, leave, trips, alerts] = await Promise.all([
+  const [att, recent, leave, trips, alerts, changes] = await Promise.all([
     api.attendance.forDate(date, programId).catch(() => null),
     api.care.pickups({ programId, from: addDays(date, -30) }), // newest first: who collected each child last time
     api.care.leave({ programId, from: date }),
     api.transport.trips({ date }).catch(() => []), // the day's drop trip: who boarded or was dropped (pre-fills the bus)
     loadAlerts(api, programId),
+    api.care.changes({ programId, from: date }).catch(() => []),
   ]);
+  const activeChanges = changes.filter((r) => r.status === 'active');
+  const changeFor = new Map(activeChanges.filter((r) => r.date === date).map((r) => [r.studentId, r]));
+  const comingUp = activeChanges.filter((r) => r.date > date);
   const onBus = new Map(); // studentId → the child's latest standing mark on a drop trip of the day, when boarded or dropped
   for (const t of trips) if (t.direction === 'drop') for (const e of standingMarks(t)) onBus.set(e.studentId, e);
   for (const [id, e] of onBus) if (e.type !== 'boarded' && e.type !== 'dropped') onBus.delete(id);
@@ -103,6 +114,7 @@ export async function render(ctx) {
       ${date !== today ? '<button class="btn sm" id="g-today">Today</button>' : ''}
     </div>
     ${alertsUnavailable(alerts)}<p class="muted" style="margin:0 0 10px">${due ? `${esc(due)} child${due === 1 ? '' : 'ren'} still to record.` : 'Everyone who came is recorded.'} ${date === today ? 'Tap who collected the child; it is recorded with the time now.' : 'Tap a child to record who collected them.'}</p>
+    ${comingUp.length ? `<div class="card stack" style="margin-bottom:12px"><h2 style="margin:0">Coming up: pick-up changes</h2>${comingUp.map((r) => changeHtml(r, true)).join('')}</div>` : ''}
     <div class="stack">${students.length ? students.map((s) => {
       const st = status.get(s.id);
       const p = byKid.get(s.id);
@@ -118,6 +130,7 @@ export async function render(ctx) {
       const bus = onBus.get(s.id);
       const taps = date === today && quick.length ? `<div class="row">${quick.map(([k, label]) => `<button class="chip${bus && k === 'bus:' ? ' on' : ''}" data-quick="${esc(s.id)}" data-by="${esc(k)}">${esc(label)}</button>`).join('')}<button class="btn sm" data-rec="${esc(s.id)}">Someone else</button></div>` : '';
       return `<div class="card stack"><div class="row between"><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(s.id))}</div>${head}</div>
+        ${changeFor.has(s.id) ? `<div class="banner" style="margin:0">${changeHtml(changeFor.get(s.id))}</div>` : ''}
         ${bus && !p ? `<small><strong>On the drop bus</strong>: ${bus.type === 'dropped' ? 'dropped' : 'boarded'} at ${ftime(bus.ts)}.${taps ? ' Tap "On the bus" to record it.' : ''}</small>` : ''}
         ${p ?`<div class="row between"><span>Collected by <strong>${esc(collectedName(p, w))}</strong> at ${whenOf(p)}${p.note ? `<br><small>${esc(p.note)}</small>` : ''}</span><button class="btn sm" data-rec="${esc(s.id)}">Change</button></div>`
           : away(s.id) ? '<small class="muted">Not in school today.</small>'
@@ -132,6 +145,12 @@ export async function render(ctx) {
   ctx.el.querySelector('#g-today')?.addEventListener('click', () => go({ date: today }));
   wireHealthBadges(ctx.el, alerts.map);
   ctx.el.addEventListener('click', async (e) => {
+    const sc = e.target.closest('[data-seen-change]');
+    if (sc) {
+      sc.disabled = true;
+      if ((await attempt(() => api.care.markChangeSeen(sc.dataset.seenChange), 'Marked seen')).ok) ctx.rerender(); else sc.disabled = false;
+      return;
+    }
     const q = e.target.closest('[data-quick]');
     if (q) {
       const s = students.find((x) => x.id === q.dataset.quick);

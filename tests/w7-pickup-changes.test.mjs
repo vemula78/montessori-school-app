@@ -19,6 +19,14 @@ import { addDays } from '../src/domain/dates.js';
 import { href } from '../src/ui/router.js';
 
 const NOW = new Date(Date.UTC(2026, 9, 2, 5, 0, 0)); // Friday 02-Oct-2026, 10:30 IST
+{
+  // The clock is pinned as tests/w3-medication.test.mjs pins it: the screens' todayISO() is Friday 02-Oct-2026.
+  const RealDate = Date, offset = NOW.getTime() - RealDate.now();
+  globalThis.Date = class extends RealDate {
+    constructor(...a) { if (a.length === 0) super(RealDate.now() + offset); else super(...a); }
+    static now() { return RealDate.now() + offset; }
+  };
+}
 const TODAY = '2026-10-02';
 const ADMIN = 'persona-stf-principal', ACCOUNTANT = 'persona-stf-accountant', TEACHER = 'persona-stf-teacher-pa', TEACHER_PB = 'persona-stf-teacher-pb';
 const DRIVER = 'persona-stf-driver-1';
