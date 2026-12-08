@@ -81,6 +81,10 @@ test('a teacher on approved leave is not counted; an unmarked teacher is "not ma
   assert.ok(others.find((s) => s.counted), 'someone is at work in Primary A');
   // cover: the toddler teacher covers Primary A today and is counted there, and not in their own room that day
   await as(api, ADMIN).cover.assign({ date: TODAY, programId: PA, coverStaffId: TD_TEACHER, absentStaffId: FLOAT });
+  api.session.set(ADMIN);
+  if (!(await api.staffAttendance.mark({ staffId: TD_TEACHER, date: TODAY, status: 'present' }).then(() => true, () => false))) {
+    await api.staffAttendance.mark({ staffId: TD_TEACHER, date: TODAY, status: 'present', note: 'Marked for the cover (test)' });
+  }
   const res = await as(api, ADMIN).ratios.today({});
   const pa = row(res, PA);
   const cov = pa.staff.find((s) => s.staffId === TD_TEACHER);
