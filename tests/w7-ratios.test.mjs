@@ -1,5 +1,5 @@
 // Phase 7B: the staff-to-child ratio per programme for a day. Counts add up (present + late + absent + leave + unmarked =
-// enrolled), a teacher on approved leave is not counted, a named cover teacher counts in the covered room, an unmarked
+// enrolled), a teacher on approved leave is not counted, a cover teacher marked present counts in the covered room, an unmarked
 // teacher is shown as "not marked" and not counted, only the principal reads it, every value is escaped.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -129,4 +129,15 @@ test('principal only: every other role is refused by the api, and the route is t
     await assert.rejects(api.ratios.today({}), (e) => e.code === 'NOT_ALLOWED', who);
   }
   assert.match(readFileSync(new URL('../src/ui/app.js', import.meta.url), 'utf8'), /pattern: '\/ratios', roles: \['admin'\]/);
+});
+
+test('a named cover teacher who is not marked present is shown in the covered room as "Not marked" and not counted', async () => {
+  const api = await mkApi();
+  await as(api, ADMIN).cover.assign({ date: TODAY, programId: PA, coverStaffId: TD_TEACHER, absentStaffId: FLOAT });
+  const db0 = api.getDb();
+  db0.staffAttendance = db0.staffAttendance.filter((x) => !(x.staffId === TD_TEACHER && x.date === TODAY));
+  const pa = row(await as(api, ADMIN).ratios.today({}), PA);
+  const cov = pa.staff.find((s) => s.staffId === TD_TEACHER);
+  assert.ok(cov && cov.viaCover, 'shown in the room they cover');
+  assert.deepEqual([cov.statusLabel, cov.counted], ['Not marked', false]);
 });

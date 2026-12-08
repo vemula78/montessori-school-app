@@ -1201,9 +1201,10 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
         const kids = d.students.filter(s => s.status === 'active' && s.programId === p.id);
         const c = { present: 0, late: 0, absent: 0, leave: 0, unmarked: 0 };
         for (const k of kids) { const r = (d.attendance || []).find(a => a.date === t && a.studentId === k.id); if (r && r.status in c) c[r.status]++; else c.unmarked++; }
-        // away (absent, on leave) is never counted; "not marked" is not counted either, except a cover teacher the principal has named
+        // only a teacher marked present, late or half day is counted; away (absent, on leave) and "not marked" are not,
+        // a named cover teacher included (they are shown in the room they cover)
         const view = (s, viaCover) => { const st = SA.dayStatus(d, s.id, t);
-          const counted = ['present', 'halfDay', 'late'].includes(st.status) || (viaCover && !st.status);
+          const counted = ['present', 'halfDay', 'late'].includes(st.status);
           return { staffId: s.id, name: fullName(s), status: st.status, statusLabel: st.status ? SA.statusLabel(st.status) : 'Not marked', counted, viaCover }; };
         const own = teachers.filter(s => (s.programIds || []).includes(p.id) && !covering.has(s.id)).map(s => view(s, false));
         const covers = cover.filter(x => x.programId === p.id).map(x => byId(d.staff, x.coverStaffId)).filter(Boolean).map(s => view(s, true));
