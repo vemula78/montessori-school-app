@@ -301,3 +301,25 @@ test('marks left on the phone from an earlier visit are sent when the app opens 
   assert.equal(sent[0].body.requestId, queuedId);
   assert.deepEqual(await second.api.sync.pending(), []);
 });
+
+test('two tabs sharing the store: marks queued at the same moment are both kept (no lost update)', async () => {
+  const { createOfflineQueue } = await import('../src/api/offline-queue.js');
+  // a store whose load and save each yield, so unlocked read-modify-writes interleave
+  let v = { pending: [], failed: [] };
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const slow = { persistent: true, load: async () => { const c = structuredClone(v); await tick(); return c; }, save: async (x) => { await tick(); v = structuredClone(x); } };
+  const sent = [];
+  const mk = () => createOfflineQueue({ store: slow, send: async (item) => { sent.push(item.requestId); return { result: {} }; }, userId: async () => 'u-t', now: () => NOW.toISOString() });
+  const tabA = mk(), tabB = mk();
+  await Promise.all([
+    tabA.enqueue({ requestId: 'req-a', name: 'attendance.mark', args: [TODAY, [{ studentId: 'stu-01', status: 'present' }]], by: 'u-t' }),
+    tabB.enqueue({ requestId: 'req-b', name: 'attendance.mark', args: [TODAY, [{ studentId: 'stu-02', status: 'absent' }]], by: 'u-t' }),
+  ]);
+  assert.deepEqual(v.pending.map((x) => x.requestId).sort(), ['req-a', 'req-b']);
+  // a flush in one tab while the other enqueues: the new mark survives the flush's removal of the sent one
+  await Promise.all([tabA.flush(), tabB.enqueue({ requestId: 'req-c', name: 'attendance.mark', args: [TODAY, [{ studentId: 'stu-03', status: 'late' }]], by: 'u-t' })]);
+  await tabA.flush();
+  assert.deepEqual([...new Set(sent)].sort(), ['req-a', 'req-b', 'req-c'], 'every mark was sent');
+  assert.deepEqual(v.pending, []);
+  assert.deepEqual(v.failed, []);
+});

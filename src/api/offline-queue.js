@@ -61,18 +61,31 @@ const view = x => ({ id: x.requestId, date: x.args[0], marks: x.args[1], queuedA
 /** Errors that say "not now" rather than "no": the mark stays waiting (an expired sign-in is sent after the next one). */
 export const KEEP_WAITING = ['OFFLINE', 'UNAUTHENTICATED', 'CONFLICT', 'RATE_LIMITED'];
 
+// One writer at a time: every read-modify-write of the queue runs under a lock, so two tabs (or a flush and a new mark)
+// never overwrite each other's change. In browsers the Web Locks API serialises across this site's tabs; where it is
+// missing, a chain in this module serialises this page. Nothing is sent to the server while the lock is held.
+let chain = Promise.resolve();
+function locked(fn) {
+  const locks = globalThis.navigator && globalThis.navigator.locks;
+  if (locks && typeof locks.request === 'function') return locks.request(QUEUE_DB, () => fn());
+  const p = chain.then(() => fn());
+  chain = p.catch(() => {});
+  return p;
+}
+
 export function createOfflineQueue({ store, send, userId, now }) {
   let storeP = null;
   const st = () => (storeP ||= Promise.resolve(typeof store === 'function' ? store() : store));
   const load = async () => (await st()).load();
   const save = async q => (await st()).save(q);
+  /** load → fn(q) changes q in place → save, under the lock; → fn's result */
+  const mutate = fn => locked(async () => { const q = await load(); const r = await fn(q); await save(q); return r; });
   let running = null;
 
   async function enqueue({ requestId, name, args, by }) {
     if (!QUEUED_COMMANDS.includes(name)) throw new Error(`${name} is not queued`);
-    const q = await load();
-    q.pending.push({ requestId, name, args: queueableArgs(name, args), queuedAt: now(), by });
-    await save(q);
+    const item = { requestId, name, args: queueableArgs(name, args), queuedAt: now(), by };
+    await mutate(q => { q.pending.push(item); });
   }
 
   /** Send in queue order until the network fails. → {sent, refused, waiting, droppedOtherUser, outcomes: Map(id → {ok:true, value} | {ok:false, error})} */
@@ -84,10 +97,13 @@ export function createOfflineQueue({ store, send, userId, now }) {
       if (!uid) { out.waiting = (await load()).pending.length; return out; }
       {
         // another user's items are never sent under this one: dropped, counted
-        const q = await load();
         const keep = x => x.by === uid;
-        out.droppedOtherUser = q.pending.filter(x => !keep(x)).length + q.failed.filter(x => !keep(x)).length;
-        if (out.droppedOtherUser) { await save({ pending: q.pending.filter(keep), failed: q.failed.filter(keep) }); console.warn(`offline queue: ${out.droppedOtherUser} item(s) of another sign-in dropped`); }
+        out.droppedOtherUser = await mutate(q => {
+          const n = q.pending.filter(x => !keep(x)).length + q.failed.filter(x => !keep(x)).length;
+          q.pending = q.pending.filter(keep); q.failed = q.failed.filter(keep);
+          return n;
+        });
+        if (out.droppedOtherUser) console.warn(`offline queue: ${out.droppedOtherUser} item(s) of another sign-in dropped`);
       }
       for (;;) {
         const item = (await load()).pending[0];
@@ -96,16 +112,14 @@ export function createOfflineQueue({ store, send, userId, now }) {
         let result;
         try { result = await send(item); } catch (e) {
           if (e && KEEP_WAITING.includes(e.code)) break; // no answer, or a short-lived failure: try again later
-          const q = await load();
-          q.pending = q.pending.filter(x => x.requestId !== item.requestId);
-          q.failed.push({ ...item, failedAt: now(), code: (e && e.code) || 'INTERNAL', reason: (e && e.message) || 'Refused by the server' });
-          await save(q);
+          await mutate(q => {
+            q.pending = q.pending.filter(x => x.requestId !== item.requestId);
+            q.failed.push({ ...item, failedAt: now(), code: (e && e.code) || 'INTERNAL', reason: (e && e.message) || 'Refused by the server' });
+          });
           out.refused++; out.outcomes.set(item.requestId, { ok: false, error: e });
           continue;
         }
-        const q = await load();
-        q.pending = q.pending.filter(x => x.requestId !== item.requestId);
-        await save(q);
+        await mutate(q => { q.pending = q.pending.filter(x => x.requestId !== item.requestId); });
         out.sent++; out.outcomes.set(item.requestId, { ok: true, value: result });
       }
       out.waiting = (await load()).pending.filter(x => x.by === uid).length;
@@ -124,18 +138,17 @@ export function createOfflineQueue({ store, send, userId, now }) {
     /** removes one of this user's could-not-send items → true when it was there */
     async discard(id) {
       const uid = await userId();
-      const q = await load();
-      const n = q.failed.length;
-      q.failed = q.failed.filter(x => !(x.requestId === id && x.by === uid));
-      if (q.failed.length === n) return false;
-      await save(q);
-      return true;
+      return mutate(q => {
+        const n = q.failed.length;
+        q.failed = q.failed.filter(x => !(x.requestId === id && x.by === uid));
+        return q.failed.length !== n;
+      });
     },
     /** the number of child marks on this device not recorded by the school (waiting + could not send, any sign-in) */
     unsent: async () => { const q = await load(); return marksOf(q.pending) + marksOf(q.failed); },
     /** deletes everything → the number of child marks deleted */
-    async clear() { const q = await load(); const n = marksOf(q.pending) + marksOf(q.failed); await save(EMPTY()); return n; },
+    clear: () => mutate(q => { const n = marksOf(q.pending) + marksOf(q.failed); q.pending = []; q.failed = []; return n; }),
     /** drops a could-not-send item again (a refusal the teacher already saw on screen) */
-    async forget(id) { const q = await load(); q.failed = q.failed.filter(x => x.requestId !== id); await save(q); },
+    forget: id => mutate(q => { q.failed = q.failed.filter(x => x.requestId !== id); }),
   };
 }
