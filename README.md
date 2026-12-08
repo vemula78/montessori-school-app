@@ -392,6 +392,36 @@ asked to accept it again).
   `tests/w6-staff-att-accountant.test.mjs`, pgTAP `p6_*` in `supabase/tests/rls.test.sql`, five permission-matrix read
   rows and four action rows, `tests-supabase/w6.test.mjs`.
 
+### Phase 7A: pick-up changes for one day, weekly lesson planner (schema v11, migration 0017)
+
+One migration (`0017_pickup_changes_lesson_planner.sql`, **not yet applied to the cloud**), demo storage key
+`montessori.db.v12`, privacy notice **v6** (families accept it again: pick-up changes are new data about the child).
+
+- **Pick-up changes** (`src/domain/care.js`, slice `care`, collection `pickupChanges`; table `pickup_changes`). A parent
+  tells the school about one school day, today or up to 60 days ahead: a late pick-up (expected time), an early pick-up
+  (time), or someone else collects, who must be an active person on the child's pick-up list (the form lists only them
+  and says to contact the school office for anyone new). Optional note (200 characters). One active change per child and
+  day (domain and a unique index). The parent may withdraw it before the day; on the day itself they phone the teacher.
+  The principal and the child's teachers read it on Going home (beside the child, with Mark seen, and "Coming up") and on
+  the teacher's home ("N pick-up changes today"); drivers and the accountant never (RLS copies the care tables, with no
+  driver branch). Purged with the attendance retention period, in the family export, the note blanked at the guardian's
+  erasure, audit rows (entity `pickupChange`, principal-only, never the note). Parent screen: the "Pick-up changes" card on
+  Absences & pick-up.
+- **Lesson planner** (`src/domain/planner.js`, slice `learning`, collection `lessonPlans`; table `lesson_plans`; screen
+  `#/planner` for teachers and the principal). A week is Monday to Saturday for one programme; items are child +
+  presentation (+ optional day), id `pln-<week>-<studentId>-<presentationId>`, editable from two weeks back to four ahead.
+  Suggestions come from `nextLessonsForClass`; the teacher adds or removes (planned items only). **Given** runs the
+  existing `progress.record` command inside `planner.give` (the next status for the child, or the one chosen) and marks
+  the item given with the progress event's id, so progress has one writer. Last week's items not given are offered on the
+  next week's plan ("Plan this week", `carriedFrom`), never copied. Parents, drivers and the accountant never see plans.
+  Plans are deleted with the observations category (staff working notes) and are in **no** export, the family's included:
+  they are the teacher's working notes, and what was given is already in the exported progress records. `?print=1` draws a
+  black-on-white A4 landscape week grid (`print.css` `.planner-grid`).
+- Wraps 0016's `load_slice` (both collections loaded whole), `persist` (both deletable) and `my_snapshot` (changes from 30
+  days back, plans from 56 days back). Permission matrix rows `pickup_changes`, `lesson_plans`, `request_pickup_change`,
+  `see_pickup_change`, `plan_lessons`, `give_planned_lesson`. Tests: `tests/w7-pickup-changes`, `tests/w7-planner`, the
+  pgTAP Phase 7A section, `tests-supabase/w7.test.mjs`.
+
 
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
