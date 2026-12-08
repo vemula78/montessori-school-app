@@ -567,7 +567,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   // corrections (they would show a rejected or cancelled leave; the accountant reads approved dates only), as RLS does
   // (batch 2, 0013) and staff documents and medication: staff data and a child's health, the principal's alone
   // (schema v11) a family's pick-up changes and the weekly lesson planner: the accountant reads neither table
-  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication', 'incident', 'pickupChange', 'lessonPlan'];
+  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication', 'incident', 'scheduledNotice', 'contactRequest', 'pickupChange', 'lessonPlan'];
   const audit = { list: op(q => {
     allow('admin', 'accountant');
     const rows = listAudit(db(), q || {});
