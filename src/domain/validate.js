@@ -68,6 +68,8 @@ const ENUMS = {
   reports: ['draft', 'submitted', 'published'],
   dataRequests: ['open', 'in_progress', 'done', 'declined'],
   leaveRequests: ['active', 'withdrawn'],
+  pickupChanges: ['active', 'withdrawn'],
+  lessonPlans: ['planned', 'given'],
   pickupContacts: ['active', 'removed'],
   evaluations: ['draft', 'submitted', 'published'],
   signatures: ['ready', 'removed'],
@@ -426,6 +428,22 @@ function checks(db, add, v) {
     if (!['guardian', 'contact', 'other', 'bus'].includes(p.kind)) add('BAD_KIND', 'pickup', p.id, `kind ${String(p.kind).slice(0, 20)}`);
     if (p.kind === 'guardian') ref('pickup', p.id, 'personId', 'guardians', p.personId);
     if (p.kind === 'contact') ref('pickup', p.id, 'personId', 'pickupContacts', p.personId);
+  }
+  // schema v11: pick-up changes name the child, the guardian and (someone else collects) one of the child's pick-up contacts;
+  // planned lessons name a programme, a child, a presentation and a Monday
+  for (const r of db.pickupChanges || []) {
+    ref('pickupChange', r.id, 'studentId', 'students', r.studentId);
+    ref('pickupChange', r.id, 'guardianId', 'guardians', r.guardianId);
+    if (r.contactId) ref('pickupChange', r.id, 'contactId', 'pickupContacts', r.contactId);
+    if (!isISODate(r.date)) add('BAD_DATE', 'pickupChange', r.id, 'invalid date');
+    if (!['late', 'early', 'collector'].includes(r.kind)) add('BAD_KIND', 'pickupChange', r.id, `kind ${String(r.kind).slice(0, 20)}`);
+  }
+  for (const r of db.lessonPlans || []) {
+    ref('lessonPlan', r.id, 'programId', 'programs', r.programId);
+    ref('lessonPlan', r.id, 'studentId', 'students', r.studentId);
+    ref('lessonPlan', r.id, 'presentationId', 'presentations', r.presentationId);
+    if (r.id !== `pln-${r.week}-${r.studentId}-${r.presentationId}`) add('BAD_PLAN_KEY', 'lessonPlan', r.id, 'id must be pln-<week>-<studentId>-<presentationId>');
+    if (r.status === 'given') ref('lessonPlan', r.id, 'progressEventId', 'progressEvents', r.progressEventId);
   }
   // schema v5: progress reports and signatures
   for (const s of db.students) if (s.level !== undefined && s.level !== null && !LEVELS.includes(s.level)) add('BAD_LEVEL', 'student', s.id, `level ${String(s.level).slice(0, 20)}`);

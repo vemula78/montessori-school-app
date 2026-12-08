@@ -14,9 +14,11 @@ import { saveStructure, generateInvoices, recordPayment, cancelPayment, refund, 
 import { sendNotice, markNoticeRead, acknowledgeNotice, openThread, replyThread, markThreadRead, closeThread, markNoticeCalled, markStaffNoticeRead, acknowledgeStaffNotice } from '../domain/messaging.js';
 import { markAttendance } from '../domain/attendance.js';
 import { addDiaryEntry, acknowledgeNeed, markNeedReceived } from '../domain/diary.js';
-import { requestLeave, markLeaveSeen, addPickupContact, recordPickup } from '../domain/care.js';
+import { requestLeave, markLeaveSeen, addPickupContact, recordPickup, requestPickupChange } from '../domain/care.js';
 import { addObservation, shareObservation } from '../domain/observations.js';
-import { recordProgress } from '../domain/progress.js';
+import { recordProgress, deriveState } from '../domain/progress.js';
+import { addPlanItems, markGiven, mondayOf, weekDays as planWeekDays } from '../domain/planner.js';
+import { nextLessonsForChild } from '../domain/next-lessons.js';
 import { generateReport, saveNarratives, submitReport, publishReport } from '../domain/reports.js';
 import { startEvaluation, saveEvaluation, submitEvaluation, publishEvaluation, rubricItems } from '../domain/evaluations.js';
 import { claimUpiPayment } from '../domain/upi.js';
@@ -453,6 +455,14 @@ export function buildSeed(now = new Date()) {
         recordPickup(db, { studentId: s.id, date: d, collectedBy: by, time: `15:${pad(30 + i)}` }, ctxAt(d, tea(ID.tPA), 15, 30 + i));
       });
     }
+    // schema v11 (Phase 7A): pick-up changes for one day. Neel's grandmother (on the family's list) collects him today, sent
+    // last evening and not yet seen (on the next school day when today is not one); Ira will be collected late on the next
+    // school day.
+    const neelDay = isWorkingDay(db, today, P.pa) ? today : day2;
+    requestPickupChange(db, { studentId: stu.Neel, date: neelDay, kind: 'collector', contactId: grandma.id, time: '15:30', note: 'Grandmother collects today (sample)' },
+      ctxAt(addDays(today, -1), par(gOf('Neel')), 20, 15), gOf('Neel'));
+    requestPickupChange(db, { studentId: stu.Ira, date: day1, kind: 'late', time: '16:15', note: 'Stuck at work until four (sample)' },
+      ctxAt(addDays(today, -1), par(gOf('Ira')), 21, 0), gOf('Ira'));
   }
 
   // ---------------------------------------------------------------- learning history for a few children (June to September)
@@ -502,6 +512,25 @@ export function buildSeed(now = new Date()) {
   reportFor('Neel', 'published');
   reportFor('Ira', 'submitted');
   reportFor('Vivaan', 'draft');
+
+  // ---------------------------------------------------------------- the weekly lesson planner (schema v11, Primary A)
+  // This week: the next lesson in two areas for four children (from the next-lessons suggestions), three given on Monday
+  // through the same progress record as the Progress tab; last week: two lessons, one given, one offered as "not yet given".
+  {
+    const teacher = tea(ID.tPA);
+    const week = mondayOf(today), last = addDays(week, -7);
+    const at = (date, hh, mm) => (date === today ? { actor: teacher, now: now.toISOString(), today } : ctxAt(date, teacher, hh, mm));
+    const kids = db.students.filter((x) => x.programId === P.pa && x.status === 'active').slice(0, 5);
+    const nextFor = (kid) => nextLessonsForChild({ presentations: db.presentations, state: deriveState(db.progressEvents.filter((e) => e.studentId === kid.id)), student: kid, today })
+      .areas.filter((a) => a.next.length).map((a) => a.next[0].id);
+    const give = (item, date) => markGiven(db, item.id, recordProgress(db, { studentId: item.studentId, presentationId: item.presentationId, status: 'introduced', date, note: '' }, at(date, 11, 0)), at(date, 11, 1));
+    const prev = addPlanItems(db, { programId: P.pa, week: last, items: [{ studentId: kids[4].id, presentationId: nextFor(kids[4])[0], day: last },
+      { studentId: kids[4].id, presentationId: nextFor(kids[4])[1], day: addDays(last, 2) }] }, ctxAt(addDays(last, -2), teacher, 17, 0));
+    give(prev.items[0], last);
+    const items = kids.slice(0, 4).flatMap((k, i) => nextFor(k).slice(0, 2).map((pid, j) => ({ studentId: k.id, presentationId: pid, day: planWeekDays(week)[(i + j) % 5] })));
+    const plan = addPlanItems(db, { programId: P.pa, week, items }, ctxAt(addDays(week, -2), teacher, 17, 30));
+    for (const it of plan.items.slice(0, 3)) give(it, week);
+  }
 
   // ---------------------------------------------------------------- signatures (drawn scribbles, src/seed/signatures.js) and Progress Reports
   // Signatures on file for the Primary A teachers, the principal and the director; the Toddler and Primary B teachers

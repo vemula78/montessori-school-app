@@ -265,18 +265,18 @@ test('permission matrix: a policy requiring two-step closes the unenrolled accou
 
 // ---------------------------------------------------------------- schema v3
 test('schema v3: dataRequests collection and school.announcement; migrate v2 → v3 adds them empty and keeps everything else', () => {
-  assert.equal(SCHEMA_VERSION, 10, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
+  assert.equal(SCHEMA_VERSION, 11, 'v4 (care) and v5 (wave 2) followed; v3 → v4 is tested in tests/care.test.mjs, v4 → v5 in tests/w2-data.test.mjs');
   assert.ok(COLLECTIONS.includes('dataRequests'));
   const v2 = seed();
   delete v2.dataRequests; delete v2.school.announcement; v2.schemaVersion = 2;
-  for (const c of ['leaveRequests', 'pickupContacts', 'pickups', ...V5_COLLECTIONS]) delete v2[c];
+  for (const c of ['leaveRequests', 'pickupContacts', 'pickups', 'pickupChanges', ...V5_COLLECTIONS]) delete v2[c]; // v11's pick-up changes name pick-up contacts (v4)
   for (const k of V5_SCHOOL_KEYS) delete v2.school[k];
   const before = JSON.stringify({ ...v2, schemaVersion: SCHEMA_VERSION });
   const m = migrate(structuredClone(v2));
   assert.equal(m.schemaVersion, SCHEMA_VERSION);
   assert.deepEqual(m.dataRequests, []);
   assert.equal(m.school.announcement, null);
-  const { dataRequests, leaveRequests, pickupContacts, pickups, ...rest } = m; void dataRequests; void leaveRequests; void pickupContacts; void pickups;
+  const { dataRequests, leaveRequests, pickupContacts, pickups, pickupChanges, ...rest } = m; void pickupChanges; void dataRequests; void leaveRequests; void pickupContacts; void pickups;
   for (const c of V5_COLLECTIONS) delete rest[c];
   const { announcement, reportFooter, directorName, privacyContact, officeHours, upi, ...school } = rest.school; void announcement; void reportFooter; void directorName; void privacyContact; void officeHours; void upi;
   assert.equal(JSON.stringify({ ...rest, school }), before, 'nothing else changed');
@@ -285,5 +285,5 @@ test('schema v3: dataRequests collection and school.announcement; migrate v2 →
   assert.deepEqual(migrate(kept).school.announcement.text, 'x', 'migrate is idempotent on v3');
   const bad = structuredClone(m); bad.school.announcement = { text: 'y'.repeat(300), tone: 'info', until: null };
   assert.ok(validateDb(bad).some(v => v.code === 'BAD_SCHOOL'));
-  assert.equal(CONSENT_VERSION, 'v5', 'v3 came with wave 2 (migration 0011), v4 with batch 2 (0013), v5 with Phase 5 (0015)');
+  assert.equal(CONSENT_VERSION, 'v6', 'v3 came with wave 2 (migration 0011), v4 with batch 2 (0013), v5 with Phase 5 (0015), v6 with Phase 7A (0017)');
 });

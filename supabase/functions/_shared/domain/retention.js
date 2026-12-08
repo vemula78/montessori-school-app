@@ -1,10 +1,11 @@
 // Retention after a child leaves (closes deferred blocker #10). school.retention holds one period per category in
 // whole months after students.leftOn; null = the school has not decided, and nothing of that category is touched.
 //   photos        live photos of the child → deleting (reason 'retention'); the server deletes the objects → expired
-//   observations  observations and progress events are deleted; their photos go too (live → deleting/expired,
+//   observations  observations, progress events and planned lessons (schema v11) are deleted; their photos go too (live → deleting/expired,
 //                 rows already without an object are deleted)
 //   diary         diary entries, termly reports and annual Progress Reports (evaluations) are deleted
 //   attendance    attendance rows are deleted, with the absences reported in advance, the pick-up log, the pick-up people,
+//                 the pick-up changes a family sent for a day (schema v11),
 //                 parent-teacher meeting slots the child had booked, and (schema v7) the medicines authorised and doses given
 //   messages      the messages of the child's conversations are deleted (the conversation row stays)
 // Never touched: fee records (the law requires them), people, consent records, the audit log, staff signatures (staff
@@ -38,7 +39,7 @@ export const CATEGORIES = { photos: 'photosMonthsAfterLeaving', observations: 'o
   attendance: 'attendanceMonthsAfterLeaving', messages: 'messagesMonthsAfterLeaving' };
 /** Collections whose rows a retention purge may delete (the server's persist allow-list matches). */
 export const PURGEABLE = ['observations', 'progressEvents', 'photos', 'diaryEntries', 'reports', 'evaluations', 'attendance', 'messages', 'leaveRequests', 'pickups', 'pickupContacts', 'ptmSlots',
-  'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies', 'contactRequests'];
+  'medAuthorisations', 'medDoses', 'enquiries', 'incidents', 'slipReplies', 'contactRequests', 'pickupChanges', 'lessonPlans'];
 /** Where each collection added after Phase 3 stands under retention: a category (deleted after a child leaves) or why it is kept. */
 export const RETENTION_COVERAGE = {
   leaveRequests: 'attendance', pickupContacts: 'attendance', pickups: 'attendance',
@@ -58,6 +59,8 @@ export const RETENTION_COVERAGE = {
   coverAssignments: 'kept: staff data, not a child\'s (owner decision pending on a period)',
   noticeStaffReceipts: 'kept: staff records (who read a staff circular), not under the families\' periods; never in a family\'s export',
   contactRequests: `fixed rule: deleted ${CONTACT_REQUEST_KEEP_DAYS} days after the principal's decision; deleted at once when the guardian is erased`,
+  pickupChanges: 'attendance',
+  lessonPlans: 'observations (staff working notes naming a child and a presentation: deleted with the child\'s progress records; never in a family\'s export)',
 };
 
 /** 'YYYY-MM-DD' + n months, the day clamped to the month's end (31-Jan + 1 → 28/29-Feb). */
@@ -112,13 +115,14 @@ export function retentionPlan(db, today) {
     if (cat === 'observations') {
       put('observations', of('observations').map(x => x.id));
       put('progressEvents', of('progressEvents').map(x => x.id));
+      put('lessonPlans', of('lessonPlans').map(x => x.id)); // schema v11: the planner's rows go with the progress records
       expire.push(...of('photos').filter(x => LIVE_STATUSES.includes(x.status)).map(x => x.id));
       put('photos', of('photos').filter(x => TERMINAL_STATUSES.includes(x.status)).map(x => x.id));
     }
     if (cat === 'diary') { put('diaryEntries', of('diaryEntries').map(x => x.id)); put('reports', of('reports').map(x => x.id)); put('evaluations', of('evaluations').map(x => x.id)); }
     if (cat === 'attendance') {
       put('attendance', of('attendance').map(x => `${x.date}|${x.studentId}`));
-      for (const c of ['leaveRequests', 'pickups', 'pickupContacts', 'medDoses', 'medAuthorisations', 'incidents', 'slipReplies']) put(c, of(c).map(x => x.id));
+      for (const c of ['leaveRequests', 'pickups', 'pickupContacts', 'pickupChanges', 'medDoses', 'medAuthorisations', 'incidents', 'slipReplies']) put(c, of(c).map(x => x.id));
       put('ptmSlots', (db.ptmSlots || []).filter(x => x.booking && ids.has(x.booking.studentId)).map(x => x.id));
     }
     if (cat === 'messages') {

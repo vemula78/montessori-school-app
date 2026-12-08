@@ -66,10 +66,10 @@ const refused = (code) => (e) => { assert.equal(e.code, code, `${e.code}: ${e.me
 const base = { studentId: 'stu-04', kind: 'accident', date: TODAY, time: '10:05', where: 'Garden', what: 'Tripped on the path (test).', injury: 'none' };
 
 test('schema v9: migrate v8 → v9 adds the six Phase 5 lists empty and changes nothing else; the seed is valid; demo key v10', () => {
-  assert.equal(SCHEMA_VERSION, 10, 'v10 followed (Phase 6B; tests/w6-notices-schedule)');
+  assert.equal(SCHEMA_VERSION, 11, 'v10 followed (Phase 6B; tests/w6-notices-schedule)');
   assert.deepEqual(V9_COLLECTIONS, ['incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments']);
   for (const c of V9_COLLECTIONS) assert.ok(COLLECTIONS.includes(c), c);
-  assert.equal(DB_KEY, 'montessori.db.v11', 'v11 followed (Phase 6B)');
+  assert.equal(DB_KEY, 'montessori.db.v12', 'v12 followed (Phase 7A)');
   assert.ok(OLD_DB_KEYS.includes('montessori.db.v9') && OLD_DB_KEYS.includes('montessori.db.v10'));
   const seed = buildSeed(NOW);
   assert.deepEqual(validateDb(seed), []);
@@ -77,7 +77,7 @@ test('schema v9: migrate v8 → v9 adds the six Phase 5 lists empty and changes 
   for (const c of V9_COLLECTIONS) delete v8[c];
   v8.schemaVersion = 8;
   const m = migrate(structuredClone(v8));
-  assert.equal(m.schemaVersion, 10, 'and on to v10 (its lists are already in the seed)');
+  assert.equal(m.schemaVersion, 11, 'and on to v11 (their lists are already in the seed)');
   for (const c of V9_COLLECTIONS) { assert.deepEqual(m[c], [], c); delete m[c]; }
   m.schemaVersion = 8;
   assert.deepEqual(m, v8, 'nothing else changed');
@@ -190,8 +190,8 @@ test('push: a report newly shared goes to the child\'s guardians with the first 
 
 test('privacy notice v5: the four changes agree (UI, registry, 0015 defines app.consent_version() and refreshes every photo flag); the notice covers incidents and permission slips', async () => {
   const Priv = await import('../src/ui/privacy.js');
-  assert.equal(Priv.PRIVACY_VERSION, 'v5');
-  assert.equal(CONSENT_VERSION, 'v5');
+  assert.equal(Priv.PRIVACY_VERSION, 'v6', 'v6 followed (Phase 7A, 0017; tests/w7-pickup-changes)');
+  assert.equal(CONSENT_VERSION, 'v6');
   const mig = read('supabase/migrations/0015_incidents_slips_menu_staff_attendance.sql');
   assert.match(mig, /function app\.consent_version\(\)[^$]*\$\$ select 'v5'::text \$\$/);
   assert.match(mig, /select app\.refresh_photo_consent\(array\(select id from public\.students\)\);/);

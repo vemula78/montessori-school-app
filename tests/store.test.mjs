@@ -145,7 +145,7 @@ test('api: corrupt storage rejects ready() with STORAGE_CORRUPT; reset works wit
 // ---------------------------------------------------------------- schema v1 -> v2 (Phase 3)
 const v1Blob = () => {
   const d = buildSeed(new Date(2026, 9, 2, 10, 0, 0));
-  for (const c of ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'dataRequests', 'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles']) delete d[c];
+  for (const c of ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'dataRequests', 'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles', 'pickupChanges', 'lessonPlans']) delete d[c];
   for (const st of d.students) { delete st.leftOn; delete st.level; delete st.levelAy; }
   delete d.school.retention;
   for (const k of ['reportFooter', 'directorName', 'privacyContact', 'officeHours', 'upi']) delete d.school[k];
@@ -154,7 +154,7 @@ const v1Blob = () => {
   return d;
 };
 
-test('DB_KEY v11: returning demo visitors get the Phase 6B sample data (a scheduled notice, a staff circular, a contact-details request); migrate() alone would leave those lists empty', () => assert.equal(DB_KEY, 'montessori.db.v11'));
+test('DB_KEY v12: returning demo visitors get the Phase 7A sample data (pick-up changes, a lesson plan for this week); migrate() alone would leave those lists empty', () => assert.equal(DB_KEY, 'montessori.db.v12'));
 
 test('a stored v1 document is migrated on load: new collections empty, leftOn null, retention not decided, nothing else changed', () => {
   const be = memoryBackend();
@@ -163,8 +163,8 @@ test('a stored v1 document is migrated on load: new collections empty, leftOn nu
   const s = new Storage({ backend: be, seedFn: seed, clock });
   assert.equal(s.load().status, 'ok');
   assert.equal(s.db.schemaVersion, SCHEMA_VERSION);
-  assert.equal(SCHEMA_VERSION, 10);
-  for (const c of ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles']) assert.deepEqual(s.db[c], [], c);
+  assert.equal(SCHEMA_VERSION, 11);
+  for (const c of ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'consents', 'leaveRequests', 'pickupContacts', 'pickups', 'evaluations', 'signatures', 'noticeFiles', 'pickupChanges', 'lessonPlans']) assert.deepEqual(s.db[c], [], c);
   assert.ok(s.db.students.every(x => x.leftOn === null));
   assert.deepEqual(Object.values(s.db.school.retention), [null, null, null, null, null]);
   assert.equal(s.db.diaryEntries.find(e => e.id === 'dia-old').data.text, 'Old', 'old diary observations are kept as they were');

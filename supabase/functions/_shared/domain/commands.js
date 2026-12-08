@@ -65,6 +65,7 @@ import * as SL from './slips.js';
 import * as MN from './menu.js';
 import * as SA from './staff-attendance.js';
 import * as CR from './contact-requests.js';
+import * as PL from './planner.js';
 import { nowHHMM } from './dates.js';
 
 export const ROLE_LABEL = { admin: 'Principal', teacher: 'Teacher', accountant: 'Accountant', driver: 'Driver', parent: 'Parent' };
@@ -74,9 +75,9 @@ export const CONSENT_PURPOSES = ['app_account', 'push', 'bus_live', 'photos'];
 // v2 (Phase 3): the photos purpose and the retention section of the notice. v3 (wave 2): absences and pick-up, health
 // alerts, progress reports and signatures, UPI reports, meeting bookings, notice files, the service providers, the sign-in
 // log and the school's privacy contact. v4 (batch 2): medicines authorised at school and the doses given. v5 (Phase 5): incident and
-// accident reports and permission slips / RSVP answers. Must equal PRIVACY_VERSION (src/ui/privacy.js) and app.consent_version() (latest
+// accident reports and permission slips / RSVP answers. v6 (Phase 7A): pick-up changes a family sends for one day. Must equal PRIVACY_VERSION (src/ui/privacy.js) and app.consent_version() (latest
 // migration defining it; that migration also refreshes photo_consent_flags).
-export const CONSENT_VERSION = 'v5';
+export const CONSENT_VERSION = 'v6';
 export const MAX_INVITE_FAILURES = 5; // wrong dates of birth per invite code, across all accounts
 export const ERASED_MESSAGE = '[message erased at the guardian\'s request]';
 
@@ -632,6 +633,24 @@ export const COMMANDS = {
     authorize: (p, db, [a]) => { allow(p, 'admin', 'teacher'); mustSee(p, db, a && a.studentId); },
     run: (db, [a], ctx) => CA.recordPickup(db, a || {}, ctx),
   },
+  // schema v11: a parent's pick-up change for one day (late, early, or someone on the list collects); the child's teachers
+  // and the principal mark it seen; drivers and the accountant never
+  /** requestChange({studentId, date, kind:'late'|'early'|'collector', time?, contactId?, note?}) — a parent, own child, today or a later school day. */
+  'pickup.requestChange': {
+    slice: 'care',
+    authorize: (p, db, [a]) => { allow(p, 'parent'); mustSee(p, db, a && a.studentId); },
+    run: (db, [a], ctx, p) => CA.requestPickupChange(db, a || {}, ctx, p.guardianId),
+  },
+  'pickup.withdrawChange': {
+    slice: 'care',
+    authorize: (p, db, [id]) => { allow(p, 'parent'); mustSee(p, db, careRow(db, 'pickupChanges', id, 'Pick-up change').studentId); },
+    run: (db, [id], ctx) => CA.withdrawPickupChange(db, id, ctx),
+  },
+  'pickup.markChangeSeen': {
+    slice: 'care',
+    authorize: (p, db, [id]) => { allow(p, 'admin', 'teacher'); mustSee(p, db, careRow(db, 'pickupChanges', id, 'Pick-up change').studentId); },
+    run: (db, [id], ctx) => CA.markPickupChangeSeen(db, id, ctx),
+  },
 
   // ---- staff leave (slice 'hr'; src/domain/hr.js): types and balances set by the principal; every staff member applies
   // for themselves; a principal sanctions (never their own while another principal exists)
@@ -891,6 +910,9 @@ export const COMMANDS = {
       let incidentComments = 0, slipNotes = 0;
       for (const r of db.incidents || []) if (r.ackBy === g.id && r.ackComment) { r.ackComment = ''; incidentComments++; }
       for (const r of db.slipReplies || []) if (r.guardianId === g.id && r.note) { r.note = ''; slipNotes++; }
+      // schema v11: the notes this guardian wrote on pick-up changes (the change itself stays with the child's care records)
+      let pickupChangeNotes = 0;
+      for (const r of db.pickupChanges || []) if (r.guardianId === g.id && r.note) { r.note = ''; pickupChangeNotes++; }
       // schema v10: the guardian's requests to change their contact details are deleted (they hold the old and new details)
       const contactRequests = (db.contactRequests || []).filter(r => r.guardianId === g.id).length;
       if (contactRequests) db.contactRequests = db.contactRequests.filter(r => r.guardianId !== g.id);
@@ -899,10 +921,10 @@ export const COMMANDS = {
       let invitesRevoked = 0;
       for (const i of db.invites || []) if (i.guardianId === g.id && !i.redeemedAt && !i.revokedAt) { i.revokedAt = ctx.now; invitesRevoked++; }
       const importRows = was ? 0 : I.redactGuardianInImportRows(db, prior, kids.map(k => k.admissionNo));
-      const erased = { guardianDetails: true, messages, leaveReasons, incidentComments, slipNotes, contactRequests, signIns: revokedUserIds.length, invitesRevoked, importRows };
+      const erased = { guardianDetails: true, messages, leaveReasons, incidentComments, slipNotes, contactRequests, pickupChangeNotes, signIns: revokedUserIds.length, invitesRevoked, importRows };
       const retained = [
         `Fee records (invoices, payments, refunds, receipts) are kept as the law requires; the payer now shows as ${label}.`,
-        "The children's own school records (enrolment, attendance, diary, fees, absences and pick-ups) stay under the school's retention schedule; the reasons this guardian gave for absences were erased.",
+        "The children's own school records (enrolment, attendance, diary, fees, absences and pick-ups) stay under the school's retention schedule; the reasons this guardian gave for absences and the notes on pick-up changes were erased.",
         "People this guardian listed as allowed to collect a child stay on the list until the other guardian or the school removes them.",
         "UPI payments this guardian reported are kept with the fee records (amount, bank reference, date); meeting bookings, allergies and medical alerts stay with the child's records.",
         "Incident reports and permission-slip answers stay with the child's records (who acknowledged and when, the answer given); the comments and notes this guardian wrote were erased.",
@@ -1145,6 +1167,45 @@ export const COMMANDS = {
     slice: 'learning', load: ([id]) => ({ reportId: String(id ?? '') }),
     authorize: (p, db, [id]) => { allow(p, 'admin'); reportOf(db, id); },
     run: (db, [id, reason], ctx) => RP.unpublishReport(db, id, reason, ctx),
+  },
+
+  // ---- weekly lesson planner (slice 'learning', schema v11; src/domain/planner.js): the programme's teachers and the principal
+  /** add({programId, week, items:[{studentId, presentationId, day?, carriedFrom?}]}) → {inputRows, added, alreadyPlanned, items}. */
+  'planner.add': {
+    slice: 'learning',
+    authorize(p, db, [a = {}]) {
+      staffLearning(p);
+      if (!byId(db.programs, a?.programId)) fail('NOT_FOUND', 'Program not found');
+      teachesProgram(p, a.programId);
+    },
+    run: (db, [a], ctx) => PL.addPlanItems(db, a || {}, ctx),
+  },
+  'planner.remove': {
+    slice: 'learning',
+    authorize: (p, db, [id]) => { staffLearning(p); teachesProgram(p, planItemOf(db, id).programId); },
+    run: (db, [id], ctx) => PL.removePlanItem(db, id, ctx),
+  },
+  /**
+   * give({itemId, studentId, status?, date?, note?}) → {item, event}: records the lesson through progress.record (its own
+   * authorize and run: the one way progress is written) and marks the item given, in one write. studentId is the item's
+   * child (the server loads that child's progress); status defaults to the next one after the child's latest record.
+   */
+  'planner.give': {
+    slice: 'learning', load: ([a = {}]) => ({ learningStudentId: String(a?.studentId ?? '') }),
+    authorize(p, db, [a = {}], ctx) {
+      staffLearning(p);
+      const it = planItemOf(db, a?.itemId);
+      teachesProgram(p, it.programId);
+      if (a.studentId !== it.studentId) fail('VALIDATION', 'The child does not match the planned lesson');
+      COMMANDS['progress.record'].authorize(p, db, [{ studentId: it.studentId, presentationId: it.presentationId }], ctx);
+    },
+    run(db, [a], ctx, p) {
+      const { item, date } = PL.checkGive(db, a.itemId, a, ctx);
+      const status = a.status || PL.nextStatusFor(db, item.studentId, item.presentationId);
+      if (!status) fail('VALIDATION', 'This child has already mastered this presentation');
+      const event = COMMANDS['progress.record'].run(db, [{ studentId: item.studentId, presentationId: item.presentationId, status, date, note: a.note || '' }], ctx, p);
+      return { item: PL.markGiven(db, item.id, event, ctx), event };
+    },
   },
 
   // ---- enrolment and retention
@@ -1591,6 +1652,7 @@ const staffLearning = p => allow(p, 'admin', 'teacher');
 function observationOf(db, id) { const o = byId(db.observations, id); if (!o) fail('NOT_FOUND', 'Observation not found'); return o; }
 function photoOf(db, id) { const x = byId(db.photos, id); if (!x) fail('NOT_FOUND', 'Photo not found'); return x; }
 function reportOf(db, id) { const r = byId(db.reports, id); if (!r) fail('NOT_FOUND', 'Report not found'); return r; }
+function planItemOf(db, id) { const r = byId(db.lessonPlans || [], id); if (!r) fail('NOT_FOUND', 'Planned lesson not found'); return r; }
 function evaluationOf(db, id) { const r = byId(db.evaluations || [], id); if (!r) fail('NOT_FOUND', 'Progress report not found'); return r; }
 /** The principal, or the staff member who took the photo (and still sees the child). */
 function takerOf(p, db, id) {
@@ -1646,7 +1708,7 @@ const CSV_MAX_BYTES = 512 * 1024;
 /** The DB slice each command needs on the server, and the collections it may write. */
 const BASE = ['academicYears', 'programs', 'students', 'guardians', 'staff', 'routes', 'feeHeads'];
 const LEARNING = ['presentations', 'observations', 'photos', 'progressEvents', 'reports'];
-const CARE = ['leaveRequests', 'pickupContacts', 'pickups', 'ptmSlots'];
+const CARE = ['leaveRequests', 'pickupContacts', 'pickups', 'ptmSlots', 'pickupChanges']; // pickupChanges: schema v11
 const STAFF_LEAVE = ['leaveTypes', 'staffLeaveRequests', 'leaveAdjustments'];
 const MEDICATION = ['medAuthorisations', 'medDoses'];
 export const SLICES = {
@@ -1667,14 +1729,15 @@ export const SLICES = {
     'trips', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'remindersSent', 'pushSubscriptions', 'gatewayOrders', 'gatewayEvents',
     'dataRequests', ...LEARNING, ...CARE, 'evaluations', 'noticeFiles', 'paymentClaims', ...MEDICATION, 'incidents', 'slips', 'slipReplies', 'contactRequests'], writes: [] },
   // erasure scrubs the absence reasons the guardian wrote (leaveRequests)
-  erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies', 'contactRequests'],
-    writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies', 'contactRequests'] },
+  erasure: { reads: [...BASE, 'threads', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importBatches', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies', 'contactRequests', 'pickupChanges'],
+    writes: ['guardians', 'messages', 'appUsers', 'invites', 'erasureRequests', 'importRows', 'dataRequests', 'leaveRequests', 'incidents', 'slipReplies', 'contactRequests', 'pickupChanges'] },
   // the data-rights desk (schema v3); erasure also writes it (anonymise closes the guardian's erasure requests)
   rights: { reads: [...BASE, 'dataRequests', 'erasureRequests', 'consents'], writes: ['dataRequests'] },
   // learning records are loaded per child (hints) except for system sweeps; consents are read for the photo rule
-  learning: { reads: [...BASE, 'consents', ...LEARNING], writes: LEARNING },
+  // lessonPlans (schema v11): the weekly planner (loaded whole; planner.give records progress through progress.record)
+  learning: { reads: [...BASE, 'consents', ...LEARNING, 'lessonPlans'], writes: [...LEARNING, 'lessonPlans'] },
   // the only slice whose command removes rows (retention.purge, system only); persist's allow-list matches PURGEABLE
-  retention: { reads: [...BASE, ...LEARNING, 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries', 'incidents', 'slipReplies', 'contactRequests'], writes: RT.PURGEABLE },
+  retention: { reads: [...BASE, ...LEARNING, 'lessonPlans', 'diaryEntries', 'attendance', 'threads', 'messages', ...CARE, 'evaluations', ...MEDICATION, 'enquiries', 'incidents', 'slipReplies', 'contactRequests'], writes: RT.PURGEABLE },
   // schema v4: absences reported in advance, pick-up people and the pick-up log (small tables: loaded whole)
   // ptmSlots (wave 2): meeting slots and their bookings; calendarEvents: the meeting each slot belongs to
   care: { reads: [...BASE, ...CARE, 'calendarEvents'], writes: CARE },

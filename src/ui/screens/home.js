@@ -173,12 +173,15 @@ async function teacherHome(ctx) {
   try { medDue = (await api.medication.today()).due; } catch { /* the Medicines page shows them */ }
   let covering = []; // Phase 5: programmes this teacher covers today (a record: the register stays the programme's own teachers')
   try { covering = (await api.cover.list({})).filter((c) => c.date === today && c.coverStaffId === persona.staffId); } catch { /* the My attendance page lists them */ }
+  let pickupChanges = 0; // Phase 7A: families' pick-up changes for today in this teacher's programmes (Going home shows each)
+  try { pickupChanges = (await api.care.changes({ date: today })).filter((r) => r.status === 'active').length; } catch { /* Going home shows them */ }
   return `
     <div class="page-head"><div><h1>Good day, ${esc(me?.firstName || 'teacher')}</h1><div class="sub">${fdate(today)}</div></div></div>
     ${unread ? `<div class="banner"><div class="row between"><span><strong>${esc(unread)} unread parent message${unread === 1 ? '' : 's'}.</strong></span><a class="btn sm" href="#/messages">Open messages</a></div></div>` : ''}
     ${unseen ? `<div class="banner"><div class="row between"><span><strong>${esc(unseen)} absence${unseen === 1 ? '' : 's'} reported by parents, not yet seen.</strong></span><a class="btn sm" href="#/attendance">Open the register</a></div></div>` : ''}
     ${covering.map((c) => `<div class="banner"><div class="row between"><span><strong>You cover ${esc(c.programName)} today</strong>${c.absentName ? ` for ${esc(c.absentName)}` : ''}.</span><a class="btn sm" href="#/staff-attendance">Details</a></div></div>`).join('')}
     ${medDue ? `<div class="banner warn"><div class="row between"><span><strong>${esc(medDue)} medicine dose${medDue === 1 ? '' : 's'} due today.</strong></span><a class="btn sm" href="#/medication">Open medicines</a></div></div>` : ''}
+    ${pickupChanges ? `<div class="banner"><div class="row between"><span><strong>${esc(pickupChanges)} pick-up change${pickupChanges === 1 ? '' : 's'} today.</strong></span><a class="btn sm" href="#/pickup">Going home</a></div></div>` : ''}
     <div class="stack">${rows.join('') || empty('No programme assigned')}</div>
     <div class="row between" style="margin-top:20px"><h2 style="margin:0">Coming up</h2><a class="btn sm" href="#/calendar">Calendar</a></div>${eventList(evs)}`;
 }

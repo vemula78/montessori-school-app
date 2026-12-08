@@ -29,6 +29,9 @@ tr, .card { break-inside: avoid; }
 .reg .stamp { border-color: #000; color: #000; background: transparent; }
 .reg-t th, .reg-t td { border-color: #000; color: #000; }
 .reg-t thead { display: table-header-group; }
+/* lesson planner week grid (screens/planner.js ?print=1, A4 landscape): black on white, a child's row never split */
+.planner-grid .reg-t td { vertical-align: top; font-size: 9.5pt; }
+.planner-grid .reg-t tr { break-inside: avoid; }
 /* identity cards (screens/id-cards.js sets the A4 page): eight per sheet, 2 x 4 at card size, dashed cut lines in black */
 .idsheet { grid-template-columns: repeat(2, 85.6mm) !important; max-width: none !important; margin: 0 !important; border-color: #000 !important; }
 .idsheet + .idsheet { break-before: page; }

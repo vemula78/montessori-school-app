@@ -35,6 +35,7 @@ const ROUTES = [
   { pattern: '/diary', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/diary.js') },
   { pattern: '/learning', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/learning.js') },
   { pattern: '/pickup', roles: ['admin', 'teacher'], load: () => import('./screens/pickup.js') },
+  { pattern: '/planner', roles: ['admin', 'teacher'], load: () => import('./screens/planner.js') },
   { pattern: '/care', roles: ['parent'], load: () => import('./screens/care.js') },
   { pattern: '/today', roles: ['parent'], load: () => import('./screens/today.js') },
   { pattern: '/print/report/:id', roles: ['admin', 'teacher', 'parent'], bare: true, load: () => import('./screens/report-print.js') },

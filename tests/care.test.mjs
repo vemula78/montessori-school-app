@@ -7,7 +7,7 @@ import { COMMANDS, execute, personaFor } from '../src/domain/commands.js';
 const NOW = new Date(Date.UTC(2026, 9, 2, 5, 0, 0)); // Friday 02-Oct-2026
 const TODAY = '2026-10-02';
 // the demo seed has sample absences, pick-up people and pick-ups; these tests start from none
-const seed = () => Object.assign(buildSeed(NOW), { leaveRequests: [], pickupContacts: [], pickups: [] });
+const seed = () => Object.assign(buildSeed(NOW), { leaveRequests: [], pickupContacts: [], pickups: [], pickupChanges: [] });
 const ctxOf = (p, today = TODAY) => ({ actor: { role: p.role, id: p.staffId || p.guardianId }, now: `${today}T05:00:00.000Z`, today });
 const as = (db, link) => personaFor(db, link);
 const run = (db, link, name, args, today) => { const p = as(db, link); return execute(name, db, args, ctxOf(p, today), p); };
@@ -219,16 +219,16 @@ import { SCHEMA_VERSION, COLLECTIONS, V5_COLLECTIONS, V5_SCHOOL_KEYS } from '../
 import { validateDb } from '../src/domain/validate.js';
 
 test('schema v4: migrate v3 → v4 adds the three care collections empty and changes nothing else; validate checks the new rows', () => {
-  assert.equal(SCHEMA_VERSION, 10, 'v5 (wave 2) followed; v4 → v5 is tested in tests/w2-data.test.mjs');
+  assert.equal(SCHEMA_VERSION, 11, 'v5 (wave 2) followed; v4 → v5 is tested in tests/w2-data.test.mjs');
   for (const c of ['leaveRequests', 'pickupContacts', 'pickups']) assert.ok(COLLECTIONS.includes(c));
   const v3 = seed();
-  for (const c of ['leaveRequests', 'pickupContacts', 'pickups', ...V5_COLLECTIONS]) delete v3[c];
+  for (const c of ['leaveRequests', 'pickupContacts', 'pickups', 'pickupChanges', ...V5_COLLECTIONS]) delete v3[c]; // v11's pick-up changes name pick-up contacts
   for (const k of V5_SCHOOL_KEYS) delete v3.school[k];
   v3.schemaVersion = 3;
   const before = JSON.stringify({ ...v3, schemaVersion: SCHEMA_VERSION });
   const m = migrate(structuredClone(v3));
-  const { leaveRequests, pickupContacts, pickups, ...rest } = m;
-  assert.deepEqual([leaveRequests, pickupContacts, pickups], [[], [], []]);
+  const { leaveRequests, pickupContacts, pickups, pickupChanges, ...rest } = m;
+  assert.deepEqual([leaveRequests, pickupContacts, pickups, pickupChanges], [[], [], [], []]);
   for (const c of V5_COLLECTIONS) { assert.deepEqual(rest[c], [], c); delete rest[c]; }
   for (const k of V5_SCHOOL_KEYS) { assert.equal(rest.school[k], null); delete rest.school[k]; }
   assert.equal(JSON.stringify(rest), before);

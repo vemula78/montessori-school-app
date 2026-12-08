@@ -630,6 +630,7 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
     sync,
     incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover, contacts: surface.contacts, ratios: surface.ratios,
+    planner: surface.planner,
     _supabase: sb,
   };
   return api;

@@ -56,10 +56,10 @@ async function draw(api, who, mod) {
 const later = { title: 'Fake test: sports day kit', body: 'Bring a water bottle (test).', audience: { scope: 'program', programIds: [PA] }, sendAt: '2026-10-02T16:15' };
 
 test('schema v10: migrate v9 → v10 adds noticeStaffReceipts and contactRequests empty, nothing else; the seed is valid; demo key v11', () => {
-  assert.equal(SCHEMA_VERSION, 10);
+  assert.equal(SCHEMA_VERSION, 11);
   assert.deepEqual(V10_COLLECTIONS, ['noticeStaffReceipts', 'contactRequests']);
   for (const c of V10_COLLECTIONS) assert.ok(COLLECTIONS.includes(c), c);
-  assert.equal(DB_KEY, 'montessori.db.v11');
+  assert.equal(DB_KEY, 'montessori.db.v12', 'v12 followed (Phase 7A)');
   assert.ok(OLD_DB_KEYS.includes('montessori.db.v10'));
   const seed = buildSeed(NOW);
   assert.deepEqual(validateDb(seed), []);
@@ -67,7 +67,7 @@ test('schema v10: migrate v9 → v10 adds noticeStaffReceipts and contactRequest
   for (const c of V10_COLLECTIONS) delete v9[c];
   v9.schemaVersion = 9;
   const m = migrate(structuredClone(v9));
-  assert.equal(m.schemaVersion, 10);
+  assert.equal(m.schemaVersion, 11, 'and on to v11 (its lists are already in the seed)');
   for (const c of V10_COLLECTIONS) { assert.deepEqual(m[c], [], c); delete m[c]; }
   m.schemaVersion = 9;
   assert.deepEqual(m, v9, 'nothing else changed');

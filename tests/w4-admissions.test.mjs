@@ -69,7 +69,7 @@ const refused = (code) => (e) => { assert.equal(e.code, code, `${e.code}: ${e.me
 const Screen = await import('../src/ui/screens/admissions.js');
 
 test('schema v8: migrate v7 → v8 adds enquiries and the two inventory lists empty and changes nothing else; the seed is valid; no family export reads enquiries', () => {
-  assert.equal(SCHEMA_VERSION, 10);
+  assert.equal(SCHEMA_VERSION, 11);
   assert.deepEqual(V8_COLLECTIONS, ['enquiries', 'inventoryItems', 'inventoryMovements']);
   for (const c of V8_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v7 = buildSeed(NOW);

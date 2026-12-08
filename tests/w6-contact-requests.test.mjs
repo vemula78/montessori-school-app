@@ -172,7 +172,7 @@ test('screens: the parent form and their requests; the principal\'s desk with Ap
 
 test('privacy notice v5 (not bumped) mentions contact-detail requests; 0016 RLS: the parent their own, the principal all', () => {
   const priv = read('src/ui/privacy.js');
-  assert.match(priv, /PRIVACY_VERSION = 'v5'/);
+  assert.match(priv, /PRIVACY_VERSION = 'v6'/, 'v6 followed (Phase 7A)');
   assert.match(priv, /change your phone/i);
   const sql = read('supabase/migrations/0016_scheduled_notices_circulars_contact_requests.sql');
   const pol = sql.slice(sql.indexOf('create policy read_scoped on public.contact_requests'), sql.indexOf(';', sql.indexOf('create policy read_scoped on public.contact_requests')));

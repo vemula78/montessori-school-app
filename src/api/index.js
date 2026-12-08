@@ -33,6 +33,8 @@ import { listPresentations } from '../domain/presentations.js';
 import { listObservations, learnerVisible } from '../domain/observations.js';
 import { progressState, progressHistory } from '../domain/progress.js';
 import { nextLessonsForChild, nextLessonsForClass } from '../domain/next-lessons.js';
+import { weekPlan, mondayOf } from '../domain/planner.js';
+import { PICKUP_CHANGE_LABEL } from '../domain/care.js';
 import { listReports, getReport } from '../domain/reports.js';
 import { reportDraft } from '../domain/report-drafts.js';
 import { homeTip } from '../domain/home-tips.js';
@@ -564,7 +566,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   // the accountant reads the audit log except the account desk's rows (entity appUser) and staff-leave decisions and
   // corrections (they would show a rejected or cancelled leave; the accountant reads approved dates only), as RLS does
   // (batch 2, 0013) and staff documents and medication: staff data and a child's health, the principal's alone
-  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication', 'incident'];
+  // (schema v11) a family's pick-up changes and the weekly lesson planner: the accountant reads neither table
+  const PRINCIPAL_ONLY_AUDIT = ['appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication', 'incident', 'pickupChange', 'lessonPlan'];
   const audit = { list: op(q => {
     allow('admin', 'accountant');
     const rows = listAudit(db(), q || {});
@@ -719,6 +722,29 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     }),
     /** recordPickup({studentId, date, collectedBy:{kind:'guardian'|'contact'|'other', id?, name?}, note?}) — teacher or principal. */
     recordPickup: cmd('pickup.record'),
+    /**
+     * changes({studentId?, programId?, date?, from?}) → the pick-up changes families sent for a day (schema v11), soonest first, with
+     * the child's name, the collector's name and relation (someone else collects) and a label. The principal all; a teacher their
+     * programmes' children; a parent their own; drivers and the accountant nothing (RLS 0017).
+     */
+    changes: op(({ studentId, programId, date, from } = {}) => {
+      const { p, mine } = careScope();
+      if (programId) teachesProgram(p, programId);
+      if (studentId) mustSee(p, studentId);
+      const d = db(), ids = inProgram(d, programId);
+      return (d.pickupChanges || []).filter(r => mine(r.studentId) && (!studentId || r.studentId === studentId) && (!ids || ids.has(r.studentId))
+        && (!date || r.date === date) && (!from || r.date >= from))
+        .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt < b.createdAt ? -1 : 1))
+        .map(r => {
+          const s = byId(d.students, r.studentId), c = r.contactId ? byId(d.pickupContacts || [], r.contactId) : null;
+          return { ...r, studentName: s ? fullName(s) : r.studentId, programId: s ? s.programId : null, kindLabel: PICKUP_CHANGE_LABEL[r.kind] || r.kind,
+            contactName: c ? c.name : null, contactRelation: c ? c.relation : null };
+        });
+    }),
+    /** requestChange({studentId, date, kind:'late'|'early'|'collector', time?, contactId?, note?}) — a parent; contactId from whoMayCollect().contacts. */
+    requestChange: cmd('pickup.requestChange'),
+    withdrawChange: cmd('pickup.withdrawChange'),
+    markChangeSeen: cmd('pickup.markChangeSeen'),
   };
 
   // ---- staff leave (slice 'hr'). Reads follow RLS (0012): the principal every row; any other staff member their own
@@ -817,6 +843,27 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       const r = getReport(d, p, reportId);
       if (r.status !== 'draft') throw new ApiError('VALIDATION', 'Only a draft report can be drafted from observations');
       return reportDraft({ report: r, student: byId(d.students, r.studentId), observations: listObservations(d, p, { studentId: r.studentId, from: r.fromDate, to: r.toDate }) });
+    }),
+  };
+
+  // ---- weekly lesson planner (slice 'learning', schema v11): the programme's teachers and the principal; never parents,
+  // the accountant or drivers (RLS 0017 gives them no row)
+  const planner = {
+    /** week({programId, week?}) → {programId, programName, week, days (Mon–Sat), items, notYetGiven}: week = a Monday (default: this week). */
+    week: op(({ programId, week } = {}) => {
+      const p = allow('admin', 'teacher'); const d = db();
+      if (!byId(d.programs, programId)) throw new ApiError('NOT_FOUND', 'Program not found');
+      teachesProgram(p, programId);
+      const w = week || mondayOf(today());
+      return { ...weekPlan(d, { programId, week: w }), programName: byId(d.programs, programId).name, thisWeek: mondayOf(today()) };
+    }),
+    /** add({programId, week, items:[{studentId, presentationId, day?, carriedFrom?}]}) → {inputRows, added, alreadyPlanned, items}. */
+    add: cmd('planner.add'),
+    remove: cmd('planner.remove'),
+    /** give(itemId, {status?, date?, note?}) → {item, event}: records progress through progress.record and marks the item given. */
+    give: op(async (itemId, opts = {}) => {
+      const it = (db().lessonPlans || []).find(x => x.id === itemId);
+      return cmd('planner.give')({ ...opts, itemId, studentId: it ? it.studentId : '' });
     }),
   };
 
@@ -1237,7 +1284,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     decline: cmd('contacts.decline'),
   };
 
-  return { contacts, people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
+  return { planner, contacts, people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
     school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, analytics, admissions, inventory,
     incidents, slips, menu, staffAttendance, cover, ratios, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
@@ -1847,6 +1894,7 @@ export function createApi(opts = {}) {
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
     incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover, contacts: surface.contacts, ratios: surface.ratios,
+    planner: surface.planner,
     /** test hook */
     _storage: () => storage,
   };

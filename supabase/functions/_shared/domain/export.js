@@ -41,6 +41,8 @@ export function guardianExport(db, guardianId, { full = false, photoOk = () => f
     absencesReported: (db.leaveRequests || []).filter(mine),
     pickupPeople: (db.pickupContacts || []).filter(mine),
     pickups: (db.pickups || []).filter(mine),
+    // schema v11: pick-up changes the family sent for a day (the weekly lesson planner is staff working notes: not exported)
+    pickupChanges: (db.pickupChanges || []).filter(mine),
     diary: db.diaryEntries.filter(mine),
     observations: (db.observations || []).filter(o => mine(o) && (full || o.sharedAt)),
     photos: (db.photos || []).filter(x => mine(x) && (full || (x.status === 'ready' && sharedObs.has(x.observationId) && photoOk(x.studentId)))).map(x => ({ id: x.id, observationId: x.observationId, studentId: x.studentId, status: x.status, bytes: x.bytes,

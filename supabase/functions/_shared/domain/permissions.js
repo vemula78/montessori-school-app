@@ -198,6 +198,11 @@ export const PERMISSIONS = {
       js: { kind: 'read', name: 'ownContactRequests' }, sql: "select count(*) from public.contact_requests where guardian_id = coalesce(app.my_guardian_id(), 'grd-02')" },
     { key: 'contact_requests_others', label: "Other families' requests to change contact details", allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'read', name: 'otherContactRequests' }, sql: "select count(*) from public.contact_requests where guardian_id <> coalesce(app.my_guardian_id(), 'grd-02')" },
+    // schema v11 (0017): pick-up changes read like the other care tables, never the driver; the planner staff of the programme only
+    { key: 'pickup_changes', label: 'Pick-up changes a family sends for one day', allow: row(Y, N, Y, N, N, Y, N),
+      js: { kind: 'read', name: 'pickupChanges' }, sql: 'select count(*) from public.pickup_changes' },
+    { key: 'lesson_plans', label: 'Weekly lesson plans (staff working notes)', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'read', name: 'lessonPlans' }, sql: 'select count(*) from public.lesson_plans' },
     { key: 'cover_all', label: 'Substitute cover assignments (all)', allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'read', name: 'coverAll' }, sql: 'select count(*) from public.cover_assignments' },
     { key: 'curriculum', label: 'Curriculum', allow: row(Y, N, Y, N, N, N, N),
@@ -247,6 +252,14 @@ export const PERMISSIONS = {
       js: { kind: 'command', name: 'contacts.request', args: [{ altPhone: '+91-90000-00397' }] }, sql: null },
     { key: 'decide_contact_change', label: "Approve or decline a family's contact-details request", allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'command', name: 'contacts.approve', args: ['$contactRequest'] }, sql: null },
+    { key: 'request_pickup_change', label: 'Send a pick-up change for one day (own child)', allow: row(N, N, N, N, N, Y, N),
+      js: { kind: 'command', name: 'pickup.requestChange', args: [{ studentId: 'stu-04' }] }, sql: null },
+    { key: 'see_pickup_change', label: "Mark a family's pick-up change seen", allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'pickup.markChangeSeen', args: ['$pickupChange'] }, sql: null },
+    { key: 'plan_lessons', label: "Plan the week's lessons (own programme)", allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'planner.add', args: [{ programId: 'prog-primary-a' }] }, sql: null },
+    { key: 'give_planned_lesson', label: 'Record a planned lesson as given (progress record)', allow: row(Y, N, Y, N, N, N, N),
+      js: { kind: 'command', name: 'planner.give', args: [{ itemId: '$planItem', studentId: '$planItemStudent' }] }, sql: null },
     { key: 'assign_cover', label: 'Assign substitute cover', allow: row(Y, N, N, N, N, N, N),
       js: { kind: 'command', name: 'cover.assign', args: [{}] }, sql: null },
     { key: 'record_payment', label: 'Record a payment', allow: row(Y, N, N, Y, N, N, N),
@@ -361,6 +374,9 @@ const READS = {
   ownContactRequests: (db, p) => anyOf(db.contactRequests, r => (p.role === 'admin' ? r.guardianId === 'grd-02' : p.role === 'parent' && r.guardianId === p.guardianId)),
   otherContactRequests: (db, p) => p.role === 'admin' && anyOf(db.contactRequests, r => r.guardianId !== 'grd-02'),
   coverAll: (db, p) => p.role === 'admin' && (db.coverAssignments || []).length > 0,
+  // schema v11 (0017)
+  pickupChanges: (db, p) => anyOf(db.pickupChanges, r => learner(p, r.studentId)),
+  lessonPlans: (db, p) => anyOf(db.lessonPlans, r => p.role === 'admin' || (p.role === 'teacher' && p.programIds.includes(r.programId))),
   curriculum: (db, p) => ['admin', 'teacher'].includes(p.role) && db.presentations.length > 0,
   busPositions: (db, p) => anyOf(db.trips, t => (t.positions || []).length > 0 && (STAFF_SEES_ALL.includes(p.role)
     || (p.role === 'driver' && anyOf(db.routes, r => r.id === t.routeId && (r.driverId === p.staffId || r.attendantId === p.staffId)))
@@ -376,6 +392,9 @@ const PICKS = {
   $sharedIncident: db => db.incidents.find(r => r.studentId === 'stu-04' && r.sharedAt)?.id ?? 'inc-none',
   $schoolSlip: db => db.slips.find(sl => !sl.programIds.length)?.id ?? 'slp-none',
   $contactRequest: db => (db.contactRequests || []).find(r => r.status === 'open')?.id ?? 'ctr-none',
+  $pickupChange: db => (db.pickupChanges || []).find(r => r.studentId === 'stu-04' && r.status === 'active')?.id ?? 'pkx-none',
+  $planItem: db => (db.lessonPlans || []).find(r => r.programId === 'prog-primary-a' && r.status === 'planned')?.id ?? 'pln-none',
+  $planItemStudent: db => (db.lessonPlans || []).find(r => r.programId === 'prog-primary-a' && r.status === 'planned')?.studentId ?? 'stu-none',
 };
 const fill = (v, today, db) => (v === TODAY ? today : typeof v === 'string' && PICKS[v] ? PICKS[v](db) : Array.isArray(v) ? v.map(x => fill(x, today, db))
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, today, db)])) : v);
