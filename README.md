@@ -192,7 +192,7 @@ owner's HRMS.
 
 ### Batch 2: medicines, staff documents, urgent notices (schema v7, migration 0013)
 
-One migration (`0013_medication_staff_documents.sql`, **not yet applied to the cloud**) and privacy notice **v4**.
+One migration (`0013_medication_staff_documents.sql`, applied to the cloud 07-Dec-2026) and privacy notice **v4**.
 
 - **Medicines at school** (`src/domain/medication.js`, slice `medication`, collections `medAuthorisations`, `medDoses`).
   A parent (either guardian with live account consent) authorises a medicine for their own child: name, dose, how it is
@@ -268,7 +268,7 @@ Read-only screens over data the app already holds: no migration, command, RLS or
 
 ### Phase 4: admissions enquiries, inventory, "please send" received (schema v8, migration 0014)
 
-One migration (`0014_admissions_inventory.sql`, **not yet applied to the cloud**); no privacy-notice change (enquiries
+One migration (`0014_admissions_inventory.sql`, applied to the cloud 07-Dec-2026); no privacy-notice change (enquiries
 come from families who are not yet in the app, and they are told what is kept by the note on the enquiry screen).
 
 - **Admissions enquiries** (`src/domain/admissions.js`, slice `admissions`, collection `enquiries`). Office only: the
@@ -304,7 +304,7 @@ come from families who are not yet in the app, and they are told what is kept by
 
 ### Phase 5: incidents, permission slips, weekly menu, staff attendance and cover (schema v9, migration 0015)
 
-One migration (`0015_incidents_slips_menu_staff_attendance.sql`, **not yet applied to the cloud**), privacy notice
+One migration (`0015_incidents_slips_menu_staff_attendance.sql`, applied to the cloud 08-Dec-2026), privacy notice
 **v5** (every parent accepts it again before their children's data shows), demo storage key `montessori.db.v10`.
 
 - **Incident and accident reports** (`src/domain/incidents.js`, slice `incidents`, collection `incidents`). A teacher (a
@@ -360,7 +360,7 @@ One migration (`0015_incidents_slips_menu_staff_attendance.sql`, **not yet appli
 
 ### Phase 6B: scheduled notices, staff circulars, contact-detail requests (schema v10, migration 0016)
 
-One migration (`0016_scheduled_notices_circulars_contact_requests.sql`, **not yet applied to the cloud**), demo storage
+One migration (`0016_scheduled_notices_circulars_contact_requests.sql`, applied to the cloud 08-Dec-2026), demo storage
 key `montessori.db.v11`. The privacy notice stays **v5** (one sentence added about contact-detail requests; nobody is
 asked to accept it again).
 
@@ -398,7 +398,7 @@ asked to accept it again).
 
 ### Phase 7A: pick-up changes for one day, weekly lesson planner (schema v11, migration 0017)
 
-One migration (`0017_pickup_changes_lesson_planner.sql`, **not yet applied to the cloud**), demo storage key
+One migration (`0017_pickup_changes_lesson_planner.sql`, applied to the cloud 08-Dec-2026), demo storage key
 `montessori.db.v12`, privacy notice **v6** (families accept it again: pick-up changes are new data about the child).
 
 - **Pick-up changes** (`src/domain/care.js`, slice `care`, collection `pickupChanges`; table `pickup_changes`). A parent
