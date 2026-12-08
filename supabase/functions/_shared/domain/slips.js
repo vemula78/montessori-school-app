@@ -91,7 +91,7 @@ export function replySlip(db, input = {}, ctx, guardianId) {
   const old = byId(db.slipReplies, id);
   const r = { id, slipId: slip.id, studentId: s.id, guardianId, answer, attending, note, at: ctx.now, changes: old ? (old.changes || 0) + 1 : 0 };
   if (old) Object.assign(old, r); else db.slipReplies.push(r);
-  appendAudit(db, ctx, { entity: 'slip', entityId: slip.id, action: old ? 'replyChanged' : 'reply', summary: `answer for ${s.id}: ${answer ?? `${attending} attending`}` });
+  appendAudit(db, ctx, { entity: 'slip', entityId: slip.id, action: old ? 'replyChanged' : 'reply', summary: `reply for ${s.id} recorded` }); // never the answer: the accountant reads slip audit rows, not the answers
   return old || r;
 }
 

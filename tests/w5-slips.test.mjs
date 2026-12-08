@@ -161,3 +161,15 @@ test('screens: every value escaped; a parent gets Yes/No or an RSVP button per c
   assert.match(parent, /data-rsvp="1"/);
   assert.ok(read('src/ui/app.js').includes("pattern: '/slips'"));
 });
+
+test('audit: a reply\'s audit row never carries the answer or the RSVP count (the accountant reads slip audit rows, not the answers)', async () => {
+  const api = await mkApi();
+  const sl = await as(api, TEACHER).create({ ...ask, programIds: [PA] });
+  await as(api, G02).reply({ slipId: sl.id, studentId: 'stu-04', answer: 'yes' });
+  await as(api, G02).reply({ slipId: sl.id, studentId: 'stu-04', answer: 'no' });
+  const rsvp = await as(api, ADMIN).create({ ...ask, kind: 'rsvp', programIds: [] });
+  await as(api, G02).reply({ slipId: rsvp.id, studentId: 'stu-03', attending: 3 });
+  const rows = api.getDb().auditLog.filter((a) => a.entity === 'slip' && /^reply/.test(a.action));
+  assert.equal(rows.filter((a) => a.entityId === sl.id || a.entityId === rsvp.id).length, 3);
+  for (const a of rows) assert.doesNotMatch(a.summary, /\byes\b|\bno\b|attending|\b3\b/i, a.summary);
+});
