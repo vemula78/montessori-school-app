@@ -16,6 +16,7 @@
     "test:db": "supabase db reset && supabase test db",
     "test:supabase": "node --test --test-concurrency=1 \"tests-supabase/*.test.mjs\"",
     "e2e": "node scripts/e2e-local.mjs",
+    "perf": "node scripts/perf-snapshot.mjs",
     "mock-razorpay": "node scripts/mock-razorpay.mjs",
     "functions": "supabase functions serve --env-file supabase/.env.local"
   }
