@@ -17,11 +17,11 @@
 -- retention deletes evaluations), the evalAttendance hint of load_slice, the v5 snapshot.
 -- Migration 0011 (wave 2) from "wave 2" below: health alerts kept out of the student document, the driver's absence dates and
 -- pick-up people, teachers' trips without positions, a closed staff record closing the sign-in, the multi-row load hints.
--- Migrations 0012–0016 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B) each have their own section near the end.
+-- Migrations 0012–0017 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A) each have their own section near the end.
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(465);
+select plan(497);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -998,6 +998,58 @@ reset role;
 select throws_ok($$select public.persist('pgtap-p6x', 0, jsonb_build_object('deletes', jsonb_build_object('noticeStaffReceipts', jsonb_build_array((select id from public.notice_staff_receipts limit 1)))))$$, null, null, 'p6_persist_refuses_deleting_staff_receipts');
 select lives_ok($$select public.persist('pgtap-p6', 1, '{"deletes":{"contactRequests":["ctr-t-1"]}}'::jsonb)$$, 'p6_retention_may_delete_contact_requests');
 select is((select count(*)::int from public.contact_requests where id = 'ctr-t-1'), 0, 'p6_contact_request_deleted');
+
+-- ---------------------------------------------------------------- Phase 7A (0017, schema v11): pick-up changes, lesson planner
+-- Seed: two pick-up changes, both Primary A (stu-01 of grd-01 someone-else-collects, stu-04 of grd-02 late); ten lesson-plan
+-- items of Primary A (last week and this week, four given). Teacher-pa teaches Primary A.
+reset role;
+select throws_ok($$insert into public.pickup_changes (id, doc) values ('pkx-t-1', '{"id":"pkx-t-1","studentId":"stu-06","date":"2099-01-05","kind":"pizza","time":"12:00","status":"active"}')$$, '23514', null, 'p7_change_kind_is_checked');
+select throws_ok($$insert into public.pickup_changes (id, doc) values ('pkx-t-2', '{"id":"pkx-t-2","studentId":"stu-06","date":"2099-01-05","kind":"collector","contactId":null,"status":"active"}')$$, '23514', null, 'p7_someone_else_collects_names_a_person');
+select throws_ok($$insert into public.pickup_changes (id, doc) values ('pkx-t-3', '{"id":"pkx-t-3","studentId":"stu-06","date":"2099-01-05","kind":"late","time":null,"status":"active"}')$$, '23514', null, 'p7_late_pickup_has_a_time');
+select throws_ok($$insert into public.pickup_changes (id, doc) select 'pkx-t-4', jsonb_build_object('id', 'pkx-t-4', 'studentId', 'stu-01', 'date', date, 'kind', 'early', 'time', '12:00', 'status', 'active') from public.pickup_changes where student_id = 'stu-01'$$, '23505', null, 'p7_one_active_change_per_child_and_day');
+select lives_ok($$insert into public.pickup_changes (id, doc) select 'pkx-t-5', jsonb_build_object('id', 'pkx-t-5', 'studentId', 'stu-01', 'date', date, 'kind', 'early', 'time', '12:00', 'status', 'withdrawn') from public.pickup_changes where student_id = 'stu-01'$$, 'p7_a_withdrawn_change_beside_the_active_one');
+select throws_ok($$insert into public.lesson_plans (id, doc) values ('pln-x', '{"id":"pln-x","week":"2099-01-05","programId":"prog-primary-a","studentId":"stu-06","presentationId":"pres-001","status":"planned"}')$$, '23514', null, 'p7_plan_id_names_week_child_and_presentation');
+select throws_ok($$insert into public.lesson_plans (id, doc) values ('pln-2099-01-05-stu-06-pres-001', '{"id":"pln-2099-01-05-stu-06-pres-001","week":"2099-01-05","programId":"prog-primary-a","studentId":"stu-06","presentationId":"pres-001","status":"given","progressEventId":null}')$$, '23514', null, 'p7_a_given_item_names_its_progress_record');
+select is((select count(*)::int from public.pickup_changes where status = 'active') || '/' || (select count(*)::int from public.lesson_plans) || '/' || (select count(*)::int from public.lesson_plans where status = 'given'), '2/10/4', 'p7_seed_two_changes_ten_plan_items_four_given');
+select ok(not exists (select 1 from public.lesson_plans l where l.status = 'given' and not exists (select 1 from public.progress_events e where e.id = l.doc->>'progressEventId')), 'p7_every_given_item_has_its_progress_record');
+select is(public.load_slice(array['pickupChanges', 'lessonPlans'])->'db'->>'schemaVersion', '11', 'p7_load_slice_schema_version');
+select is(jsonb_array_length(public.load_slice(array['pickupChanges', 'lessonPlans'])->'db'->'lessonPlans'), 10, 'p7_load_slice_loads_the_plans');
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select is((select count(*)::int from public.pickup_changes) || '/' || (select count(*)::int from public.lesson_plans), '3/10', 'p7_principal_reads_every_change_and_plan');
+select is(jsonb_array_length(public.my_snapshot()->'pickupChanges') || '/' || jsonb_array_length(public.my_snapshot()->'lessonPlans'), '3/10', 'p7_principal_snapshot_has_changes_and_plans');
+select ok((select count(*) from public.audit_log where entity = 'pickupChange') > 0 and (select count(*) from public.audit_log where entity = 'lessonPlan') > 0, 'p7_principal_reads_change_and_plan_audit');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000002'); -- teacher-pa (Primary A)
+select is((select array_agg(distinct student_id order by student_id) from public.pickup_changes), array['stu-01', 'stu-04'], 'p7_teacher_reads_own_programme_changes');
+select is((select count(*)::int from public.lesson_plans), 10, 'p7_teacher_reads_own_programme_plans');
+select is(jsonb_array_length(public.my_snapshot()->'pickupChanges') || '/' || jsonb_array_length(public.my_snapshot()->'lessonPlans'), '3/10', 'p7_teacher_snapshot_has_changes_and_plans');
+select throws_ok($$insert into public.lesson_plans (id, doc) values ('pln-x', '{}')$$, '42501', null, 'p7_signed_in_teacher_cannot_write_a_plan');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
+select is((select count(*)::int from public.pickup_changes) + (select count(*)::int from public.lesson_plans), 0, 'p7_accountant_reads_no_change_or_plan');
+select is((select count(*)::int from public.audit_log where entity in ('pickupChange', 'lessonPlan')), 0, 'p7_accountant_reads_no_change_or_plan_audit');
+select is((select count(*)::int from public.audit_log where entity in ('appUser', 'staffLeave', 'leaveAdjustment', 'staffDocument', 'medication', 'scheduledNotice', 'contactRequest')), 0, 'p7_accountant_audit_keeps_0016_exclusions');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000004'); -- driver-1 (stu-01 rides route 1)
+select is((select count(*)::int from public.pickup_changes) + (select count(*)::int from public.lesson_plans), 0, 'p7_driver_reads_no_change_or_plan');
+select is(coalesce(jsonb_array_length(public.my_snapshot()->'pickupChanges'), 0) + coalesce(jsonb_array_length(public.my_snapshot()->'lessonPlans'), 0), 0, 'p7_driver_snapshot_has_no_change_or_plan');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000006'); -- parent grd-02 (stu-04 Primary A)
+select is((select array_agg(student_id) from public.pickup_changes), array['stu-04'], 'p7_parent_reads_only_own_childs_change');
+select is((select count(*)::int from public.lesson_plans), 0, 'p7_parent_reads_no_plan');
+select is(coalesce(jsonb_array_length(public.my_snapshot()->'lessonPlans'), 0), 0, 'p7_parent_snapshot_has_no_plan');
+select throws_ok($$insert into public.pickup_changes (id, doc) values ('pkx-x', '{}')$$, '42501', null, 'p7_signed_in_parent_cannot_write_a_change');
+reset role;
+select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract(epoch from now())::bigint + 5); -- parent grd-01
+select is((select array_agg(distinct student_id) from public.pickup_changes), array['stu-01'], 'p7_other_parent_reads_only_own_childs_changes');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-0000000000aa'); -- parent on route 2
+select is((select count(*)::int from public.pickup_changes) + (select count(*)::int from public.lesson_plans), 0, 'p7_unrelated_parent_reads_no_change_or_plan');
+reset role;
+select set_config('tests.p7_plan', (select min(id) from public.lesson_plans where status = 'planned'), true);
+select lives_ok($$select public.persist('pgtap-p7', 0, jsonb_build_object('deletes', jsonb_build_object('pickupChanges', jsonb_build_array('pkx-t-5'), 'lessonPlans', jsonb_build_array(current_setting('tests.p7_plan')))))$$, 'p7_persist_may_delete_changes_and_plans');
+select is((select count(*)::int from public.pickup_changes where id = 'pkx-t-5') + (select count(*)::int from public.lesson_plans where id = current_setting('tests.p7_plan')), 0, 'p7_change_and_plan_deleted');
+select is(app.consent_version(), 'v6', 'p7_privacy_notice_v6');
 
 select * from finish();
 rollback;
