@@ -61,9 +61,17 @@ export async function render(ctx) {
   if (!['admin', 'teacher'].includes(persona.role)) { ctx.el.innerHTML = unavailable; return; }
   const progs = persona.role === 'teacher' ? (db.programs || []).filter((p) => (persona.programIds || []).includes(p.id)) : (db.programs || []);
   if (!progs.length) { ctx.el.innerHTML = `${pageHead('Lesson planner')}${empty('No programme assigned to you')}`; return; }
-  const programId = progs.find((p) => p.id === query.program)?.id || progs[0].id;
+  const week = isMonday(query.week) ? query.week : undefined;
+  let programId = progs.find((p) => p.id === query.program)?.id;
   let plan;
-  try { plan = await api.planner.week({ programId, week: isMonday(query.week) ? query.week : undefined }); } catch { ctx.el.innerHTML = unavailable; return; }
+  try {
+    // no explicit programme: the first one with lessons planned for the shown week (a teacher has only their own), else the first
+    if (!programId) {
+      for (const p of progs) { const w = await api.planner.week({ programId: p.id, week }); if (w.items.length) { programId = p.id; plan = w; break; } }
+      programId ||= progs[0].id;
+    }
+    plan ||= await api.planner.week({ programId, week });
+  } catch { ctx.el.innerHTML = unavailable; return; }
   const today = todayISO();
 
   if (query.print === '1') {
