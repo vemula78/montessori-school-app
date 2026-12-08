@@ -2,6 +2,7 @@
 // Snapshot performance at a realistic one-school size (LOCAL database only; fake data only).
 //   npm run perf                       → load the year (once) and time every role
 //   node scripts/perf-snapshot.mjs --no-load   → time only (the year is already loaded)
+//   --breakdown                        → also the bytes of each collection in each role's snapshot
 // Needs the local stack (`supabase start`) freshly reset with its seed (`npm run test:db`). Loading adds, on top of the
 // demo seed, a year of school life: 150 children in 6 programmes, ~140 guardians with app accounts and consents, 15 staff,
 // attendance, diary (4 entries per child per school day), observations, progress, notices with receipts, incidents, slips,
@@ -16,6 +17,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { buildSeed } from '../src/seed/seed-data.js';
 import { FAKE_SURNAMES, fakePhone } from '../src/seed/names.js';
 import { addDays, isWeekend, todayISO } from '../src/domain/dates.js';
@@ -323,6 +325,8 @@ function load(year) {
 }
 
 // ---------------------------------------------------------------- time
+// what 0019 leaves out of the principal's and the accountant's snapshot (fetched on first use), and what it windows
+const DEFERRED = ['progressEvents', 'observations', 'photos', 'lessonPlans', 'noticeReceipts', 'diaryEntries', 'attendance', 'pickups', 'staffAttendance'];
 const ROLES = [
   { role: 'parent (2 children)', userId: '00000000-0000-4000-8000-000000000005', email: 'parent-siblings@example.com' },
   { role: 'parent (1 child)', email: 'perf-parent-040@example.com' },
@@ -340,7 +344,8 @@ select set_config('request.jwt.claims', '${claims}', true);
 do $t$ declare t0 timestamptz; s jsonb; ms text[] := '{}'; begin
   for i in 1..${RUNS} loop t0 := clock_timestamp(); s := public.my_snapshot(); ms := ms || round(extract(epoch from clock_timestamp() - t0) * 1000, 1)::text; end loop;
   perform set_config('perf.out', jsonb_build_object('ms', ms, 'status', s->>'status', 'bytes', length(s::text),
-    'counts', (select jsonb_object_agg(k, jsonb_array_length(v)) from jsonb_each(s) e(k, v) where jsonb_typeof(v) = 'array'))::text, true);
+    'counts', (select jsonb_object_agg(k, jsonb_array_length(v)) from jsonb_each(s) e(k, v) where jsonb_typeof(v) = 'array'),
+    'sizes', (select jsonb_object_agg(k, length(v::text)) from jsonb_each(s) e(k, v)))::text, true);
 end $t$;
 select current_setting('perf.out');
 rollback;`);
@@ -363,13 +368,37 @@ async function signIn(L, email) {
 }
 async function timeSnapshotHttp(L, token) {
   const ms = [];
+  let gzip = null;
   for (let i = 0; i < RUNS; i++) {
     const t0 = performance.now();
     const res = await fetch(`${L.url}/rest/v1/rpc/my_snapshot`, { method: 'POST', headers: { apikey: L.anon, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
-    await res.text();
+    const text = await res.text();
     ms.push(Math.round(performance.now() - t0));
+    gzip = gzipSync(text).length;
   }
-  return ms;
+  return { ms, gzip };
+}
+// 0019: the principal's and the accountant's deferred collections, each fetched once as the app does on
+// first use (rpc my_collection) — the first call's time over HTTP, its bytes raw and gzipped, and its time in the database
+async function timeCollectionsHttp(L, token, userId, names) {
+  const out = [];
+  for (const name of names) {
+    const t0 = performance.now();
+    const res = await fetch(`${L.url}/rest/v1/rpc/my_collection`, { method: 'POST', headers: { apikey: L.anon, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_name: name }) });
+    const text = await res.text();
+    const ms = Math.round(performance.now() - t0);
+    if (res.status !== 200) { out.push({ name, error: `${res.status} ${text.slice(0, 120)}` }); continue; }
+    const claims = JSON.stringify({ sub: userId, role: 'authenticated', aal: 'aal1', iat: Math.floor(Date.now() / 1000) });
+    const dbMs = Number(psql(`begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '${claims}', true);
+do $t$ declare t0 timestamptz := clock_timestamp(); r jsonb; begin r := public.my_collection('${name}');
+  perform set_config('perf.out', round(extract(epoch from clock_timestamp() - t0) * 1000, 1)::text, true); end $t$;
+select current_setting('perf.out');
+rollback;`).split('\n').filter(Boolean).at(-1));
+    out.push({ name, httpMs: ms, dbMs, bytes: Buffer.byteLength(text), gzip: gzipSync(text).length, rows: JSON.parse(text).length });
+  }
+  return out;
 }
 
 function timeLoadSlice(collections, hints) {
@@ -420,17 +449,31 @@ async function main() {
   const users = Object.fromEntries(psql(`select email || '=' || id from auth.users where email like '%@example.com'`).split('\n').map(l => l.split('=')));
   const L = local();
   console.log('\nmy_snapshot() — median of 5 (ms); in-database and over HTTP (PostgREST rpc with a sign-in token)');
-  console.log('role                  | db ms  | http ms | bytes      | rows (largest collections)');
+  console.log('role                  | db ms  | http ms | bytes      | gzip bytes | rows (largest collections)');
   const results = [];
+  const hasCollection = psql(`select to_regprocedure('public.my_collection(text,text,text)') is not null`) === 't';
   for (const r of ROLES) {
     const uid = r.userId || users[r.email];
     const db = timeSnapshotSql(uid);
-    let http = null;
-    try { http = median(await timeSnapshotHttp(L, (await signIn(L, r.email)).token)); } catch (e) { http = `n/a (${e.message})`; }
+    let http = null, gzip = null, token = null;
+    try { token = (await signIn(L, r.email)).token; const h = await timeSnapshotHttp(L, token); http = median(h.ms); gzip = h.gzip; } catch (e) { http = `n/a (${e.message})`; }
     const total = Object.values(db.counts || {}).reduce((a, b) => a + b, 0);
     const top = Object.entries(db.counts || {}).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', ');
-    results.push({ role: r.role, status: db.status, dbMs: median(db.ms), runs: db.ms, httpMs: http, bytes: db.bytes, rows: total, counts: db.counts });
-    console.log(`${r.role.padEnd(21)} | ${String(median(db.ms)).padStart(6)} | ${String(http).padStart(7)} | ${String(db.bytes).padStart(10)} | ${total} rows: ${top}${db.status !== 'active' ? ` [status ${db.status}]` : ''}`);
+    const res = { role: r.role, status: db.status, dbMs: median(db.ms), runs: db.ms, httpMs: http, bytes: db.bytes, gzip, rows: total, counts: db.counts, sizes: db.sizes };
+    results.push(res);
+    console.log(`${r.role.padEnd(21)} | ${String(median(db.ms)).padStart(6)} | ${String(http).padStart(7)} | ${String(db.bytes).padStart(10)} | ${String(gzip).padStart(10)} | ${total} rows: ${top}${db.status !== 'active' ? ` [status ${db.status}]` : ''}`);
+    if (args.has('--breakdown')) {
+      for (const [k, v] of Object.entries(db.sizes || {}).sort((a, b) => b[1] - a[1]).filter(([, v]) => v >= 1000)) {
+        console.log(`    ${k.padEnd(22)} ${String(v).padStart(10)} bytes${db.counts && k in db.counts ? `  ${db.counts[k]} rows` : ''}`);
+      }
+    }
+    if (hasCollection && token && ['principal', 'accountant'].includes(r.role)) {
+      res.collections = await timeCollectionsHttp(L, token, uid, DEFERRED);
+      for (const c of res.collections) {
+        console.log(c.error ? `    my_collection ${c.name}: ${c.error}`
+          : `    first my_collection('${c.name}')`.padEnd(46) + `${String(c.httpMs).padStart(6)} ms http  ${String(c.dbMs).padStart(7)} ms db  ${String(c.bytes).padStart(9)} bytes  ${String(c.gzip).padStart(8)} gzip  ${c.rows} rows`);
+      }
+    }
   }
 
   console.log('\nload_slice() as the service role — median of 5 (ms)');

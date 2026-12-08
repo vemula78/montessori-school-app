@@ -244,9 +244,9 @@ async function adminHome(ctx) {
   let ratioRows = null; // Phase 7B: the ratio card (its own page has the detail)
   try { ratioRows = (await api.ratios.today({})).rows.filter((r) => r.working); } catch { /* the Ratios page shows it */ }
   const evs = await upcomingEvents(ctx);
-  const notices = indexBy(db.notices);
-  const awaiting = db.noticeReceipts.filter((r) => notices.get(r.noticeId)?.requiresAck && !r.ackAt);
-  const awaitingNotices = new Set(awaiting.map((r) => r.noticeId)).size;
+  let ack = { notices: 0, receipts: 0 }; // notices awaiting acknowledgement, and how many families
+  try { ack = await api.notices.awaitingAck(); } catch { /* the Notices page shows them */ }
+  const awaitingNotices = ack.notices;
   const unreadMsgs = db.messages.filter((m) => m.senderRole === 'parent' && !m.readAt).length;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // the nightly job (real app): its last result is an audit row; a failure, or silence for 26 hours, needs a person
@@ -263,7 +263,7 @@ async function adminHome(ctx) {
     ...stillRunning,
     unmarkedProgs.length && ['#/attendance', 'check', `Attendance not complete today: ${unmarkedProgs.join(', ')}`],
     unreadMsgs && ['#/messages', 'chat', `${plural(unreadMsgs, 'parent message', 'parent messages')} not yet read by staff`],
-    awaitingNotices && ['#/notices', 'bell', `${plural(awaitingNotices, 'notice', 'notices')} awaiting acknowledgement (${plural(awaiting.length, 'parent', 'parents')})`],
+    awaitingNotices && ['#/notices', 'bell', `${plural(awaitingNotices, 'notice', 'notices')} awaiting acknowledgement (${plural(ack.receipts, 'parent', 'parents')})`],
     overdueKids && ['#/reports', 'rupee', `${plural(overdueKids, 'child', 'children')} with overdue fees`],
     leavePending && ['#/staff-leave', 'calendar', `${plural(leavePending, 'staff leave request', 'staff leave requests')} waiting`],
     docs && docs.total > 0 && (docs.expired + docs.expiring

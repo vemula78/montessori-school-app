@@ -113,9 +113,22 @@ export const realAppOnly = what => new ApiError('NOT_ALLOWED', `${what} is avail
  *   cmd(name) → async (...args) running that registry command (demo: local commit; supabase: Edge Function).
  *   appUsers() (optional, may be async) → the sign-in links [{id, staffId, guardianId, status}] for "who can see this child";
  *   requireConsent (real app: true) → a parent sees a child only with live app_account consent.
+ *   need(names, {from?, to?}?) (real app) → resolves once those collections — or, for the dated ones (diaryEntries,
+ *     attendance, pickups, staffAttendance), those dates — are in db(): the principal's and the accountant's snapshot
+ *     leaves some out (0019). Every read of such a collection awaits it before it calls db(). The demo has everything.
+ *   summary(key) (real app) → a figure the server computed into the snapshot in place of a left-out collection, or null.
  */
-export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = false }) {
+export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = false, need = async () => {}, summary = () => null }) {
   const today = () => todayISO(clock());
+  // the dates a read needs: one day, or a month 'YYYY-MM' (nothing when the value is not a date: the read reports that)
+  const oneDay = d => (isISODate(d) ? { from: d, to: d } : null);
+  const monthDates = m => {
+    if (!/^\d{4}-\d{2}$/.test(String(m)) || !isISODate(`${m}-01`)) return null;
+    const [y, mo] = m.split('-').map(Number);
+    const next = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+    return { from: `${m}-01`, to: addDaysISO(next, -1) };
+  };
+  const needDates = async (names, range) => { if (range) await need(names, range); };
   const allow = (...roles) => allowP(me(), ...roles);
   const mustSee = (p, studentId) => mustSeeP(p, db(), studentId);
 
@@ -246,8 +259,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   const withStats = (d, n) => withFiles(d, { ...n, ...M.noticeStats(d, n.id) });
   const byNewest = (a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0);
   const notices = {
-    list: op(() => {
-      const p = me(); const d = db();
+    list: op(async () => {
+      const p = me(); await need(['noticeReceipts']); const d = db();
       if (p.role === 'parent') {
         // Only this guardian's own children: never other targeted children.
         return M.noticesForGuardian(d, p.guardianId).map(n => {
@@ -286,8 +299,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     }),
     circularRoles: op(() => M.CIRCULAR_ROLES),
     /** urgentUnread() → a parent's urgent notices not yet read and not withdrawn, newest first (the list() row shape). */
-    urgentUnread: op(() => {
-      const p = allow('parent'); const d = db();
+    urgentUnread: op(async () => {
+      const p = allow('parent'); await need(['noticeReceipts']); const d = db();
       return M.noticesForGuardian(d, p.guardianId).filter(n => n.urgent === true && !n.withdrawnAt && !n.receipt.readAt)
         .map(n => withFiles(d, { ...n, urgent: true, aboutStudentIds: [...n.receipt.studentIds] })).sort(byNewest);
     }),
@@ -295,8 +308,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     markCalled: cmd('notices.markCalled'),
     unmarkCalled: cmd('notices.unmarkCalled'),
     send: cmd('notices.send'),
-    recipients: op(noticeId => {
-      const p = allow('admin', 'teacher'); const d = db();
+    recipients: op(async noticeId => {
+      const p = allow('admin', 'teacher'); await need(['noticeReceipts']); const d = db();
       canManageNotice(p, d, noticeId);
       let rows = M.noticeRecipients(d, noticeId);
       if (p.role === 'teacher') {
@@ -310,8 +323,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
      * unread(noticeId) → {counts:{recipients, read, acknowledged}, notRead:[{guardianId, guardianName, phone, studentIds, studentNames}],
      * notAcknowledged:[…]} — who to follow up (#86). Principal; a teacher sees their own children's families only.
      */
-    unread: op(noticeId => {
-      const p = allow('admin', 'teacher'); const d = db();
+    unread: op(async noticeId => {
+      const p = allow('admin', 'teacher'); await need(['noticeReceipts']); const d = db();
       canManageNotice(p, d, noticeId);
       const r = M.unreadReport(d, noticeId, { withPhone: true, studentFilter: p.role === 'teacher' ? id => p.studentIds.includes(id) : null });
       const named = rows => rows.map(({ calledBy, ...x }) => ({ ...x, studentNames: x.studentIds.map(id => fullName(byId(d.students, id))),
@@ -320,6 +333,19 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       const from = M.callListFrom(n);
       return { counts: r.counts, notRead: named(r.notRead), notAcknowledged: named(r.notAcknowledged),
         urgent: n.urgent === true, callListFrom: from, callListOpen: tsToMs(nowISO(clock())) >= tsToMs(from) };
+    }),
+    /**
+     * awaitingAck() → {notices, receipts}: notices asking for an acknowledgement that families have not given, and how many
+     * families (the principal's home). The real app's snapshot carries the figure (summary.noticeAck), not the receipts.
+     */
+    awaitingAck: op(async () => {
+      allow('admin');
+      const s = summary('noticeAck');
+      if (s) return { notices: s.notices, receipts: s.receipts };
+      await need(['noticeReceipts']); const d = db();
+      const byNotice = new Map(d.notices.map(n => [n.id, n]));
+      const rows = d.noticeReceipts.filter(r => byNotice.get(r.noticeId)?.requiresAck && !r.ackAt);
+      return { notices: new Set(rows.map(r => r.noticeId)).size, receipts: rows.length };
     }),
     /** correct(noticeId, {title?, body?, reason, attachmentIds?}) — the earlier wording is kept in history; attachmentIds = the new full list. */
     correct: cmd('notices.correct'),
@@ -538,14 +564,18 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   };
 
   const attendance = {
-    forDate: op((date, programId) => { const p = allow('admin', 'teacher'); teachesProgram(p, programId); return A.attendanceForDate(db(), date, programId); }),
+    forDate: op(async (date, programId) => { const p = allow('admin', 'teacher'); teachesProgram(p, programId); await needDates(['attendance'], oneDay(date)); return A.attendanceForDate(db(), date, programId); }),
     mark: cmd('attendance.mark'),
-    summary: op((studentId, from, to) => { const p = allow('admin', 'teacher', 'parent'); mustSee(p, studentId); return A.attendanceSummary(db(), studentId, from, to); }),
+    summary: op(async (studentId, from, to) => {
+      const p = allow('admin', 'teacher', 'parent'); mustSee(p, studentId);
+      await needDates(['attendance'], isISODate(from) && isISODate(to) ? { from, to } : null);
+      return A.attendanceSummary(db(), studentId, from, to);
+    }),
   };
 
   const diary = {
-    forStudentDate: op((studentId, date) => { const p = allow('admin', 'teacher', 'parent'); mustSee(p, studentId); return D.diaryForStudentDate(db(), studentId, date); }),
-    forProgramDate: op((programId, date) => { const p = allow('admin', 'teacher'); teachesProgram(p, programId); return D.diaryForProgramDate(db(), programId, date); }),
+    forStudentDate: op(async (studentId, date) => { const p = allow('admin', 'teacher', 'parent'); mustSee(p, studentId); await needDates(['diaryEntries'], oneDay(date)); return D.diaryForStudentDate(db(), studentId, date); }),
+    forProgramDate: op(async (programId, date) => { const p = allow('admin', 'teacher'); teachesProgram(p, programId); await needDates(['diaryEntries'], oneDay(date)); return D.diaryForProgramDate(db(), programId, date); }),
     add: cmd('diary.add'),
     /** addMany({programId, date, studentIds, type, data}) — the same entry for several children, all or none. */
     addMany: cmd('diary.addMany'),
@@ -625,7 +655,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   };
   const observations = {
     /** list({studentId} | {programId}, from?, to?) → newest first; parents get shared observations of their own children only. */
-    list: op((q = {}) => listObservations(db(), me(), q)),
+    list: op(async (q = {}) => { const p = me(); await need(['observations', 'photos']); return listObservations(db(), p, q); }),
     add: cmd('observations.add'),
     edit: cmd('observations.edit'),
     remove: cmd('observations.remove'),
@@ -634,9 +664,9 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   };
   const progress = {
     /** state({studentId} | {programId}) → the current status per (child, presentation); staff only (parents see the report). */
-    state: op((q = {}) => progressState(db(), me(), q)),
+    state: op(async (q = {}) => { const p = me(); await need(['progressEvents']); return progressState(db(), p, q); }),
     /** history(studentId, presentationId) → every event, oldest first. */
-    history: op((studentId, presentationId) => progressHistory(db(), me(), studentId, presentationId)),
+    history: op(async (studentId, presentationId) => { const p = me(); await need(['progressEvents']); return progressHistory(db(), p, studentId, presentationId); }),
     record: cmd('progress.record'),
     /** recordMany({entries:[{studentId, presentationId, status, date, note?, correction?, reason?}]}) → {recorded, events}: all or none. */
     recordMany: cmd('progress.recordMany'),
@@ -659,7 +689,16 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
       .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1)).map(photoView);
   };
   const photos = {
-    list: op(observationId => { const p = me(); const rows = photoRows(p, db(), observationId); return p.role === 'parent' && rows.length && !photoConsentFor(db(), rows[0].studentId) ? [] : rows; }),
+    list: op(async observationId => {
+      const p = me(); await need(['observations', 'photos']);
+      const rows = photoRows(p, db(), observationId); return p.role === 'parent' && rows.length && !photoConsentFor(db(), rows[0].studentId) ? [] : rows;
+    }),
+    /** stored() → {count, bytes} of the ready photos of the last 120 days' observations (the principal's retention page). */
+    stored: op(async () => {
+      allow('admin'); await need(['photos']);
+      const ready = (db().photos || []).filter(x => x.status === 'ready');
+      return { count: ready.length, bytes: ready.reduce((n, x) => n + (x.bytes || 0), 0) };
+    }),
     /** consent(studentId) → true when photos of this child may be taken (photoConsentFor); staff only. */
     consent: op(studentId => { const p = allow('admin', 'teacher'); mustSee(p, studentId); return photoConsentFor(db(), studentId); }),
     /** consentStatus({programId} | {studentIds}) → {studentId: boolean} for the staff photo badges; a parent: own children by id. */
@@ -712,10 +751,12 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     addContact: cmd('pickup.addContact'),
     removeContact: cmd('pickup.removeContact'),
     /** pickups({studentId?, programId?, date?, from?}) → the pick-up log, newest first. */
-    pickups: op(({ studentId, programId, date, from } = {}) => {
+    pickups: op(async ({ studentId, programId, date, from } = {}) => {
       const { p, mine } = careScope();
       if (programId) teachesProgram(p, programId);
       if (studentId) mustSee(p, studentId);
+      // one day, from a day on, or (neither) every pick-up the server sends
+      if (date) await needDates(['pickups'], oneDay(date)); else await need(['pickups'], from && isISODate(from) ? { from } : undefined);
       const d = db(), ids = inProgram(d, programId);
       return (d.pickups || []).filter(x => mine(x.studentId) && (!studentId || x.studentId === studentId) && (!ids || ids.has(x.studentId))
         && (!date || x.date === date) && (!from || x.date >= from)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -820,16 +861,16 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     /** homeTip(area, seed) → one short "how to help at home" sentence for a classroom area, or null. Pure; the seed (an observation id) keeps the pick stable. */
     homeTip: op((area, seed) => homeTip(area, seed)),
     /** nextLessons(studentId) → {ageMonths, areas:[{area, current, next, nextCount, later, laterCount, lastSeen, daysSince, notSeen}]} from the curriculum and the current progress. */
-    nextLessons: op((studentId, { notSeenDays } = {}) => {
+    nextLessons: op(async (studentId, { notSeenDays } = {}) => {
       const p = allow('admin', 'teacher'); mustSee(p, studentId);
-      const d = db();
+      await need(['progressEvents']); const d = db();
       return nextLessonsForChild({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { studentId }), student: byId(d.students, studentId), today: today(), notSeenDays });
     }),
     /** nextLessonsForClass(programId) → {groups:[{area, presentation, studentIds}], notSeen:[{studentId, area, …}]} for the programme's active children. */
-    nextLessonsForClass: op((programId, { notSeenDays } = {}) => {
+    nextLessonsForClass: op(async (programId, { notSeenDays } = {}) => {
       const p = allow('admin', 'teacher');
       if (p.role === 'teacher' && !(p.programIds || []).includes(programId)) throw new ApiError('NOT_ALLOWED', 'Not your programme');
-      const d = db();
+      await need(['progressEvents']); const d = db();
       const students = d.students.filter(s => s.programId === programId && s.status === 'active');
       return nextLessonsForClass({ presentations: listPresentations(d, p, { includeRetired: true }), state: progressState(d, p, { programId }), students, today: today(), notSeenDays });
     }),
@@ -838,8 +879,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
      * of a DRAFT termly report from the report's progress lines and the child's observations in the term (shared and
      * staff-only). Writes nothing; the editor fills empty boxes and asks before replacing text.
      */
-    reportDraft: op((reportId) => {
-      const p = allow('admin', 'teacher'); const d = db();
+    reportDraft: op(async (reportId) => {
+      const p = allow('admin', 'teacher'); await need(['observations', 'photos']); const d = db();
       const r = getReport(d, p, reportId);
       if (r.status !== 'draft') throw new ApiError('VALIDATION', 'Only a draft report can be drafted from observations');
       return reportDraft({ report: r, student: byId(d.students, r.studentId), observations: listObservations(d, p, { studentId: r.studentId, from: r.fromDate, to: r.toDate }) });
@@ -850,8 +891,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   // the accountant or drivers (RLS 0017 gives them no row)
   const planner = {
     /** week({programId, week?}) → {programId, programName, week, days (Mon–Sat), items, notYetGiven}: week = a Monday (default: this week). */
-    week: op(({ programId, week } = {}) => {
-      const p = allow('admin', 'teacher'); const d = db();
+    week: op(async ({ programId, week } = {}) => {
+      const p = allow('admin', 'teacher'); await need(['lessonPlans']); const d = db();
       if (!byId(d.programs, programId)) throw new ApiError('NOT_FOUND', 'Program not found');
       teachesProgram(p, programId);
       const w = week || mondayOf(today());
@@ -862,6 +903,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     remove: cmd('planner.remove'),
     /** give(itemId, {status?, date?, note?}) → {item, event}: records progress through progress.record and marks the item given. */
     give: op(async (itemId, opts = {}) => {
+      await need(['lessonPlans']);
       const it = (db().lessonPlans || []).find(x => x.id === itemId);
       return cmd('planner.give')({ ...opts, itemId, studentId: it ? it.studentId : '' });
     }),
@@ -974,8 +1016,10 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   // ---- principal analytics (Phase 4): read-only figures of one academic year (src/domain/analytics.js)
   const analytics = {
     /** dashboard({academicYearId?}) → analyticsDashboard(): the principal every section; the accountant the fee section only (the others null). */
-    dashboard: op(({ academicYearId } = {}) => {
-      const p = allow('admin', 'accountant'); const d = db();
+    dashboard: op(async ({ academicYearId } = {}) => {
+      const p = allow('admin', 'accountant');
+      if (p.role === 'admin') await need(['attendance', 'observations']); // the whole register the server sends, not a window
+      const d = db();
       return analyticsDashboard(d, { academicYearId: academicYearId || d.school.currentAcademicYearId, today: today(), sections: p.role === 'admin' ? undefined : ['fees'] });
     }),
   };
@@ -1192,23 +1236,26 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   const staffAttendance = {
     statuses: op(() => { allow(...STAFF); return SA.STAFF_STATUSES; }),
     /** day({date?}) → {date, working, rows:[{staffId, name, role, status, statusLabel, time, note, fromLeave, onLeave, self, history}]} — principal. */
-    day: op(({ date } = {}) => {
-      allow('admin'); const d = db(); const t = date || today();
+    day: op(async ({ date } = {}) => {
+      allow('admin'); const t = date || today(); await needDates(['staffAttendance'], oneDay(t)); const d = db();
       return { date: t, working: isWorkingDayISO(d, t), rows: sortByName(d.staff.filter(s => s.active !== false)).map(s => { const st = SA.dayStatus(d, s.id, t);
         return { staffId: s.id, name: fullName(s), role: s.role, status: st.status, statusLabel: st.status ? SA.statusLabel(st.status) : 'Not marked', time: st.time, note: st.note,
           fromLeave: Boolean(st.fromLeave), onLeave: Boolean(SA.approvedLeaveOn(d, s.id, t)), self: Boolean(st.row?.self), history: st.row?.history || [] }; }) };
     }),
     /** mine({month?}) → {today:{status, time, canCheckIn}, sheet} — the signed-in staff member's own record. */
-    mine: op(({ month } = {}) => {
-      const p = allow(...STAFF); const d = db(); const t = today();
+    mine: op(async ({ month } = {}) => {
+      const p = allow(...STAFF); const t = today();
+      await needDates(['staffAttendance'], monthDates(month || t.slice(0, 7)));
+      await needDates(['staffAttendance'], oneDay(t));
+      const d = db();
       const st = SA.dayStatus(d, p.staffId, t);
       const sheet = SA.monthlySheet(d, month || t.slice(0, 7), t, [p.staffId]);
       return { today: { date: t, status: st.status, statusLabel: st.status ? SA.statusLabel(st.status) : 'Not marked', time: st.time,
         canCheckIn: isWorkingDayISO(d, t) && (!st.row || st.row.self) && !SA.approvedLeaveOn(d, p.staffId, t) }, sheet: { ...sheet, row: sheet.rows[0] || null } };
     }),
     /** monthly({month}) → the monthly sheet: the principal with each day; the accountant counts only. */
-    monthly: op(({ month } = {}) => {
-      const p = allow('admin', 'accountant'); const d = db();
+    monthly: op(async ({ month } = {}) => {
+      const p = allow('admin', 'accountant'); await needDates(['staffAttendance'], monthDates(month || today().slice(0, 7))); const d = db();
       // schema v10: the accountant's counts come from the reduced rows only (date and status; in the real app the snapshot
       // already holds nothing else, staff_attendance_days in 0016), so a note can never reach their screen
       const src = p.role === 'admin' ? d : { ...d, staffAttendance: (d.staffAttendance || []).map(SA.accountantRow) };
@@ -1220,7 +1267,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   };
   const cover = {
     /** needed({date?}) → teachers away that day with each programme and its cover — principal. */
-    needed: op(({ date } = {}) => { allow('admin'); return SA.coverNeeded(db(), date || today()); }),
+    needed: op(async ({ date } = {}) => { allow('admin'); const t = date || today(); await needDates(['staffAttendance'], oneDay(t)); return SA.coverNeeded(db(), t); }),
     /** list({from?}) → active cover from that day on: the principal all, a teacher the rows that name them. */
     list: op(({ from } = {}) => {
       const p = allow('admin', 'teacher'); const d = db(); const f = from || today();
@@ -1238,8 +1285,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
   const ratios = {
     /** today({date?}) → {date, rows:[{programId, name, working, enrolled, present, late, absent, leave, unmarked, attending,
      *  staff:[{staffId, name, status, statusLabel, counted, viaCover}], staffPresent, staffNotMarked, halfDay}]} */
-    today: op(({ date } = {}) => {
-      allow('admin'); const d = db(); const t = date || today();
+    today: op(async ({ date } = {}) => {
+      allow('admin'); const t = date || today(); await needDates(['attendance', 'staffAttendance'], oneDay(t)); const d = db();
       const cover = (d.coverAssignments || []).filter(c => c.status === 'active' && c.date === t);
       const covering = new Set(cover.map(c => c.coverStaffId)); // a teacher covering a room today is counted there only
       const teachers = d.staff.filter(s => s.role === 'teacher' && s.active !== false);

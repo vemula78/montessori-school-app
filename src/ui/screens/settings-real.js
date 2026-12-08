@@ -164,7 +164,8 @@ export async function drawRetention(ctx, host) {
   const r = db.school.retention || {};
   let preview = null, previewErr = null;
   if (typeof api.admin.retentionPreview === 'function') { try { preview = await api.admin.retentionPreview(); } catch (e) { previewErr = e; } }
-  const ready = (db.photos || []).filter((p) => p.status === 'ready');
+  let photos = null;
+  try { photos = await api.photos.stored(); } catch { /* shown as a dash */ }
   const active = db.students.filter((s) => s.status === 'active').length;
   const MB = (n) => (n / 1048576).toFixed(n >= 1048576 * 100 ? 0 : 1);
   const perYear = active * 40 * 250 * 1024;
@@ -179,7 +180,7 @@ export async function drawRetention(ctx, host) {
       <div><button class="btn primary" type="submit">Save retention periods</button></div></form>
     ${previewErr ? banner('warn', `Due counts could not be loaded: ${esc(errMessage(previewErr))}`) : ''}
     ${preview?.leftWithoutDate?.length ? banner('warn', `${esc(preview.leftWithoutDate.length)} child(ren) left without a recorded leaving date, so nothing about them can be due until the date is set. <a href="#/people?status=nodate">Set the dates</a>`) : ''}
-    <small>Photos stored (from the last 120 days of observations): ${esc(ready.length)}, about ${MB(ready.reduce((n, p) => n + (p.bytes || 0), 0))} MB. Estimate: ${esc(active)} children &times; 40 photos a year &times; about 250 KB &approx; ${MB(perYear)} MB a year. Each child can have up to 100 photos.</small></div>`;
+    <small>Photos stored (from the last 120 days of observations): ${photos ? `${esc(photos.count)}, about ${esc(MB(photos.bytes))} MB` : DASH}. Estimate: ${esc(active)} children &times; 40 photos a year &times; about 250 KB &approx; ${MB(perYear)} MB a year. Each child can have up to 100 photos.</small></div>`;
   host.querySelector('#ret-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const err = host.querySelector('#ret-err');

@@ -17,11 +17,11 @@
 -- retention deletes evaluations), the evalAttendance hint of load_slice, the v5 snapshot.
 -- Migration 0011 (wave 2) from "wave 2" below: health alerts kept out of the student document, the driver's absence dates and
 -- pick-up people, teachers' trips without positions, a closed staff record closing the sign-in, the multi-row load hints.
--- Migrations 0012–0018 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A, Phase 8A) each have their own section near the end.
+-- Migrations 0012–0019 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A, Phase 8A, Phase 9) each have their own section near the end.
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(511);
+select plan(599);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -1016,7 +1016,7 @@ select is(public.load_slice(array['pickupChanges', 'lessonPlans'])->'db'->>'sche
 select is(jsonb_array_length(public.load_slice(array['pickupChanges', 'lessonPlans'])->'db'->'lessonPlans'), 10, 'p7_load_slice_loads_the_plans');
 select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
 select is((select count(*)::int from public.pickup_changes) || '/' || (select count(*)::int from public.lesson_plans), '3/10', 'p7_principal_reads_every_change_and_plan');
-select is(jsonb_array_length(public.my_snapshot()->'pickupChanges') || '/' || jsonb_array_length(public.my_snapshot()->'lessonPlans'), '3/10', 'p7_principal_snapshot_has_changes_and_plans');
+select is(jsonb_array_length(public.my_snapshot()->'pickupChanges') || '/' || jsonb_array_length(public.my_collection('lessonPlans')), '3/10', 'p7_principal_snapshot_has_changes_and_plans'); -- 0019: the plans on first use
 select ok((select count(*) from public.audit_log where entity = 'pickupChange') > 0 and (select count(*) from public.audit_log where entity = 'lessonPlan') > 0, 'p7_principal_reads_change_and_plan_audit');
 reset role;
 select tests.as_user('00000000-0000-4000-8000-000000000002'); -- teacher-pa (Primary A)
@@ -1082,6 +1082,151 @@ select is(public.load_slice(array['students', 'pickupContacts', 'notices'])->'db
 select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
 select throws_ok($$select app.load_slice_0017('{students}'::text[], '{}'::jsonb)$$, '42501', null, 'p8_signed_in_user_cannot_call_the_wrapped_load_slice');
 reset role;
+
+-- ---------------------------------------------------------------- Phase 9 (0019): the principal's and the accountant's snapshot
+-- my_collection(name, from?, to?) returns exactly what 0018's snapshot (app.my_snapshot_0017) holds for the caller, RLS
+-- deciding; the principal's and accountant's snapshot leaves the deferred collections out and the dated ones before their
+-- window; every other role's snapshot is 0018's byte for byte. Rows older than the windows are added here (rolled back).
+reset role;
+insert into public.diary_entries (id, doc) select 'dia-p9-old', doc || jsonb_build_object('id', 'dia-p9-old', 'date', (app.ist_today() - 20)::text)
+  from public.diary_entries where student_id = 'stu-01' order by id limit 1;
+insert into public.attendance (id, doc) values ((app.ist_today() - 20)::text || '|stu-01', jsonb_build_object('date', (app.ist_today() - 20)::text, 'studentId', 'stu-01',
+  'status', 'absent', 'markedBy', 'stf-teacher-pa', 'markedAt', (app.ist_today() - 20)::text || 'T04:15:00.000Z'));
+insert into public.pickups (id, doc) values ('pck-' || (app.ist_today() - 20)::text || '-stu-01', jsonb_build_object('id', 'pck-' || (app.ist_today() - 20)::text || '-stu-01',
+  'studentId', 'stu-01', 'date', (app.ist_today() - 20)::text, 'kind', 'guardian', 'personId', 'grd-01', 'name', null, 'note', '', 'time', '15:30', 'history', '[]'::jsonb));
+insert into public.staff_attendance (id, doc) values ('sat-' || (app.ist_today() - 70)::text || '-stf-teacher-pa', jsonb_build_object('id', 'sat-' || (app.ist_today() - 70)::text || '-stf-teacher-pa',
+  'staffId', 'stf-teacher-pa', 'date', (app.ist_today() - 70)::text, 'status', 'absent', 'time', null, 'note', 'p9 sample', 'markedBy', 'stf-principal', 'markedByRole', 'admin',
+  'markedAt', (app.ist_today() - 70)::text || 'T12:00:00.000Z', 'self', false, 'history', '[]'::jsonb));
+select ok(not (select prosecdef from pg_proc where oid = 'public.my_collection(text, text, text)'::regprocedure), 'p9_my_collection_is_security_invoker');
+select ok(not has_function_privilege('anon', 'public.my_collection(text, text, text)', 'execute'), 'p9_anon_cannot_execute_my_collection');
+set local role anon;
+select throws_ok($$select public.my_collection('noticeReceipts')$$, '42501', null, 'p9_anon_call_refused');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select is(public.my_collection('progressEvents'), app.my_snapshot_0017()->'progressEvents', 'p9_principal_progressEvents_equals_0018');
+select is(public.my_collection('observations'), app.my_snapshot_0017()->'observations', 'p9_principal_observations_equals_0018');
+select is(public.my_collection('photos'), app.my_snapshot_0017()->'photos', 'p9_principal_photos_equals_0018');
+select is(public.my_collection('lessonPlans'), app.my_snapshot_0017()->'lessonPlans', 'p9_principal_lessonPlans_equals_0018');
+select is(public.my_collection('noticeReceipts'), app.my_snapshot_0017()->'noticeReceipts', 'p9_principal_noticeReceipts_equals_0018');
+select is(public.my_collection('diaryEntries'), app.my_snapshot_0017()->'diaryEntries', 'p9_principal_diaryEntries_equals_0018');
+select is(public.my_collection('attendance'), app.my_snapshot_0017()->'attendance', 'p9_principal_attendance_equals_0018');
+select is(public.my_collection('pickups'), app.my_snapshot_0017()->'pickups', 'p9_principal_pickups_equals_0018');
+select is(public.my_collection('staffAttendance'), app.my_snapshot_0017()->'staffAttendance', 'p9_principal_staffAttendance_equals_0018');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
+select is(public.my_collection('progressEvents'), app.my_snapshot_0017()->'progressEvents', 'p9_accountant_progressEvents_equals_0018');
+select is(public.my_collection('observations'), app.my_snapshot_0017()->'observations', 'p9_accountant_observations_equals_0018');
+select is(public.my_collection('photos'), app.my_snapshot_0017()->'photos', 'p9_accountant_photos_equals_0018');
+select is(public.my_collection('lessonPlans'), app.my_snapshot_0017()->'lessonPlans', 'p9_accountant_lessonPlans_equals_0018');
+select is(public.my_collection('noticeReceipts'), app.my_snapshot_0017()->'noticeReceipts', 'p9_accountant_noticeReceipts_equals_0018');
+select is(public.my_collection('diaryEntries'), app.my_snapshot_0017()->'diaryEntries', 'p9_accountant_diaryEntries_equals_0018');
+select is(public.my_collection('attendance'), app.my_snapshot_0017()->'attendance', 'p9_accountant_attendance_equals_0018');
+select is(public.my_collection('pickups'), app.my_snapshot_0017()->'pickups', 'p9_accountant_pickups_equals_0018');
+select is(public.my_collection('staffAttendance'), app.my_snapshot_0017()->'staffAttendance', 'p9_accountant_staffAttendance_equals_0018');
+reset role;
+select tests.as_user_iat('00000000-0000-4000-8000-000000000002', 'aal1', extract(epoch from now())::bigint + 5); -- teacher (after any earlier session cut-off)
+select is(public.my_collection('progressEvents'), app.my_snapshot_0017()->'progressEvents', 'p9_teacher_progressEvents_equals_0018');
+select is(public.my_collection('observations'), app.my_snapshot_0017()->'observations', 'p9_teacher_observations_equals_0018');
+select is(public.my_collection('photos'), app.my_snapshot_0017()->'photos', 'p9_teacher_photos_equals_0018');
+select is(public.my_collection('lessonPlans'), app.my_snapshot_0017()->'lessonPlans', 'p9_teacher_lessonPlans_equals_0018');
+select is(public.my_collection('noticeReceipts'), app.my_snapshot_0017()->'noticeReceipts', 'p9_teacher_noticeReceipts_equals_0018');
+select is(public.my_collection('diaryEntries'), app.my_snapshot_0017()->'diaryEntries', 'p9_teacher_diaryEntries_equals_0018');
+select is(public.my_collection('attendance'), app.my_snapshot_0017()->'attendance', 'p9_teacher_attendance_equals_0018');
+select is(public.my_collection('pickups'), app.my_snapshot_0017()->'pickups', 'p9_teacher_pickups_equals_0018');
+select is(public.my_collection('staffAttendance'), app.my_snapshot_0017()->'staffAttendance', 'p9_teacher_staffAttendance_equals_0018');
+select is(public.my_snapshot(), app.my_snapshot_0017(), 'p9_teacher_snapshot_identical_to_0018');
+reset role;
+select tests.as_user_iat('00000000-0000-4000-8000-000000000004', 'aal1', extract(epoch from now())::bigint + 5); -- driver (after any earlier session cut-off)
+select is(public.my_collection('progressEvents'), app.my_snapshot_0017()->'progressEvents', 'p9_driver_progressEvents_equals_0018');
+select is(public.my_collection('observations'), app.my_snapshot_0017()->'observations', 'p9_driver_observations_equals_0018');
+select is(public.my_collection('photos'), app.my_snapshot_0017()->'photos', 'p9_driver_photos_equals_0018');
+select is(public.my_collection('lessonPlans'), app.my_snapshot_0017()->'lessonPlans', 'p9_driver_lessonPlans_equals_0018');
+select is(public.my_collection('noticeReceipts'), app.my_snapshot_0017()->'noticeReceipts', 'p9_driver_noticeReceipts_equals_0018');
+select is(public.my_collection('diaryEntries'), app.my_snapshot_0017()->'diaryEntries', 'p9_driver_diaryEntries_equals_0018');
+select is(public.my_collection('attendance'), app.my_snapshot_0017()->'attendance', 'p9_driver_attendance_equals_0018');
+select is(public.my_collection('pickups'), app.my_snapshot_0017()->'pickups', 'p9_driver_pickups_equals_0018');
+select is(public.my_collection('staffAttendance'), app.my_snapshot_0017()->'staffAttendance', 'p9_driver_staffAttendance_equals_0018');
+select is(public.my_snapshot(), app.my_snapshot_0017(), 'p9_driver_snapshot_identical_to_0018');
+reset role;
+select tests.as_user_iat('00000000-0000-4000-8000-000000000005', 'aal1', extract(epoch from now())::bigint + 5); -- parent_grd01 (after any earlier session cut-off)
+select is(public.my_collection('progressEvents'), app.my_snapshot_0017()->'progressEvents', 'p9_parent_grd01_progressEvents_equals_0018');
+select is(public.my_collection('observations'), app.my_snapshot_0017()->'observations', 'p9_parent_grd01_observations_equals_0018');
+select is(public.my_collection('photos'), app.my_snapshot_0017()->'photos', 'p9_parent_grd01_photos_equals_0018');
+select is(public.my_collection('lessonPlans'), app.my_snapshot_0017()->'lessonPlans', 'p9_parent_grd01_lessonPlans_equals_0018');
+select is(public.my_collection('noticeReceipts'), app.my_snapshot_0017()->'noticeReceipts', 'p9_parent_grd01_noticeReceipts_equals_0018');
+select is(public.my_collection('diaryEntries'), app.my_snapshot_0017()->'diaryEntries', 'p9_parent_grd01_diaryEntries_equals_0018');
+select is(public.my_collection('attendance'), app.my_snapshot_0017()->'attendance', 'p9_parent_grd01_attendance_equals_0018');
+select is(public.my_collection('pickups'), app.my_snapshot_0017()->'pickups', 'p9_parent_grd01_pickups_equals_0018');
+select is(public.my_collection('staffAttendance'), app.my_snapshot_0017()->'staffAttendance', 'p9_parent_grd01_staffAttendance_equals_0018');
+select is(public.my_snapshot(), app.my_snapshot_0017(), 'p9_parent_grd01_snapshot_identical_to_0018');
+reset role;
+select tests.as_user_iat('00000000-0000-4000-8000-000000000006', 'aal1', extract(epoch from now())::bigint + 5); -- parent_grd02 (after any earlier session cut-off)
+select is(public.my_collection('progressEvents'), app.my_snapshot_0017()->'progressEvents', 'p9_parent_grd02_progressEvents_equals_0018');
+select is(public.my_collection('observations'), app.my_snapshot_0017()->'observations', 'p9_parent_grd02_observations_equals_0018');
+select is(public.my_collection('photos'), app.my_snapshot_0017()->'photos', 'p9_parent_grd02_photos_equals_0018');
+select is(public.my_collection('lessonPlans'), app.my_snapshot_0017()->'lessonPlans', 'p9_parent_grd02_lessonPlans_equals_0018');
+select is(public.my_collection('noticeReceipts'), app.my_snapshot_0017()->'noticeReceipts', 'p9_parent_grd02_noticeReceipts_equals_0018');
+select is(public.my_collection('diaryEntries'), app.my_snapshot_0017()->'diaryEntries', 'p9_parent_grd02_diaryEntries_equals_0018');
+select is(public.my_collection('attendance'), app.my_snapshot_0017()->'attendance', 'p9_parent_grd02_attendance_equals_0018');
+select is(public.my_collection('pickups'), app.my_snapshot_0017()->'pickups', 'p9_parent_grd02_pickups_equals_0018');
+select is(public.my_collection('staffAttendance'), app.my_snapshot_0017()->'staffAttendance', 'p9_parent_grd02_staffAttendance_equals_0018');
+select is(public.my_snapshot(), app.my_snapshot_0017(), 'p9_parent_grd02_snapshot_identical_to_0018');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select is(public.my_snapshot()->'deferred', '["progressEvents", "observations", "photos", "lessonPlans", "noticeReceipts"]'::jsonb, 'p9_principal_deferred_list');
+select is(public.my_snapshot()->'windows', jsonb_build_object('diaryEntries', (app.ist_today() - 7)::text, 'attendance', (app.ist_today() - 7)::text, 'pickups', (app.ist_today() - 7)::text,
+  'staffAttendance', to_char(date_trunc('month', app.ist_today()) - interval '1 month', 'YYYY-MM-DD')), 'p9_principal_windows');
+select ok((select bool_and(public.my_snapshot()->k = '[]'::jsonb) from unnest(array['progressEvents', 'observations', 'photos', 'lessonPlans', 'noticeReceipts']) k)
+  and jsonb_array_length(app.my_snapshot_0017()->'noticeReceipts') > 0 and jsonb_array_length(app.my_snapshot_0017()->'progressEvents') > 0, 'p9_principal_deferred_sent_empty');
+select is(public.my_snapshot()->'diaryEntries', (select coalesce(jsonb_agg(e order by n), '[]') from jsonb_array_elements(app.my_snapshot_0017()->'diaryEntries') with ordinality x(e, n)
+  where e->>'date' >= (app.ist_today() - 7)::text), 'p9_principal_diary_window');
+select is(public.my_snapshot()->'attendance', (select coalesce(jsonb_agg(e order by n), '[]') from jsonb_array_elements(app.my_snapshot_0017()->'attendance') with ordinality x(e, n)
+  where e->>'date' >= (app.ist_today() - 7)::text), 'p9_principal_attendance_window');
+select is(public.my_snapshot()->'pickups', (select coalesce(jsonb_agg(e order by n), '[]') from jsonb_array_elements(app.my_snapshot_0017()->'pickups') with ordinality x(e, n)
+  where e->>'date' >= (app.ist_today() - 7)::text), 'p9_principal_pickups_window');
+select is(public.my_snapshot()->'staffAttendance', (select coalesce(jsonb_agg(e order by n), '[]') from jsonb_array_elements(app.my_snapshot_0017()->'staffAttendance') with ordinality x(e, n)
+  where e->>'date' >= to_char(date_trunc('month', app.ist_today()) - interval '1 month', 'YYYY-MM-DD')), 'p9_principal_staff_attendance_window');
+select ok(not (public.my_snapshot()->'diaryEntries' @> '[{"id":"dia-p9-old"}]') and app.my_snapshot_0017()->'diaryEntries' @> '[{"id":"dia-p9-old"}]', 'p9_principal_snapshot_leaves_out_an_old_diary_entry');
+select is(public.my_snapshot() - array['progressEvents', 'observations', 'photos', 'lessonPlans', 'noticeReceipts', 'diaryEntries', 'attendance', 'pickups', 'staffAttendance', 'deferred', 'windows', 'summary'],
+  app.my_snapshot_0017() - array['progressEvents', 'observations', 'photos', 'lessonPlans', 'noticeReceipts', 'diaryEntries', 'attendance', 'pickups', 'staffAttendance'], 'p9_principal_everything_else_identical');
+-- the home figure: receipts of notices asking for an acknowledgement, without one (src/ui/screens/home.js before 0019)
+select is(public.my_snapshot()->'summary'->'noticeAck', (select jsonb_build_object('notices', count(distinct x->>'noticeId'), 'receipts', count(*))
+  from jsonb_array_elements(app.my_snapshot_0017()->'noticeReceipts') x
+  where coalesce(x->>'ackAt', '') = '' and x->>'noticeId' in (select n->>'id' from jsonb_array_elements(app.my_snapshot_0017()->'notices') n where n->'requiresAck' = 'true'::jsonb)),
+  'p9_principal_notice_ack_summary_as_the_home_computed_it');
+select ok((public.my_snapshot()->'summary'->'noticeAck'->>'receipts')::int > 0, 'p9_seed_has_notices_awaiting_acknowledgement');
+-- ranges: the dated collections limited to the dates asked for, still within 0018's own window
+select is(public.my_collection('diaryEntries', (app.ist_today() - 20)::text, (app.ist_today() - 20)::text), (select coalesce(jsonb_agg(e order by n), '[]')
+  from jsonb_array_elements(app.my_snapshot_0017()->'diaryEntries') with ordinality x(e, n) where e->>'date' = (app.ist_today() - 20)::text), 'p9_range_one_day');
+select ok(public.my_collection('diaryEntries', (app.ist_today() - 20)::text, (app.ist_today() - 20)::text) @> '[{"id":"dia-p9-old"}]', 'p9_range_brings_the_old_entry');
+select is(public.my_collection('attendance', (app.ist_today() - 20)::text), (select coalesce(jsonb_agg(e order by n), '[]')
+  from jsonb_array_elements(app.my_snapshot_0017()->'attendance') with ordinality x(e, n) where e->>'date' >= (app.ist_today() - 20)::text), 'p9_range_from_only');
+select is(public.my_collection('staffAttendance', null, (app.ist_today() - 40)::text), (select coalesce(jsonb_agg(e order by n), '[]')
+  from jsonb_array_elements(app.my_snapshot_0017()->'staffAttendance') with ordinality x(e, n) where e->>'date' <= (app.ist_today() - 40)::text), 'p9_range_to_only');
+select ok(public.my_collection('staffAttendance', null, (app.ist_today() - 40)::text) @> jsonb_build_array(jsonb_build_object('note', 'p9 sample')), 'p9_old_staff_attendance_with_its_note_for_the_principal');
+select is(jsonb_array_length(public.my_collection('pickups', (app.ist_today() - 20)::text, (app.ist_today() - 20)::text)), 1, 'p9_pickups_range');
+select throws_ok($$select public.my_collection('students')$$, '22023', null, 'p9_unknown_collection_refused');
+select throws_ok($$select public.my_collection('auditLog')$$, '22023', null, 'p9_only_the_listed_collections');
+select throws_ok($$select public.my_collection('noticeReceipts', '2026-01-01')$$, '22023', null, 'p9_no_range_on_an_undated_collection');
+select throws_ok($$select public.my_collection('diaryEntries', 'yesterday')$$, '22023', null, 'p9_range_must_be_dates');
+reset role;
+select tests.as_user('00000000-0000-4000-8000-000000000003'); -- accountant
+select is(public.my_snapshot()->'deferred', '["progressEvents", "observations", "photos", "lessonPlans", "noticeReceipts"]'::jsonb, 'p9_accountant_deferred_list');
+select is(public.my_snapshot() - array['progressEvents', 'observations', 'photos', 'lessonPlans', 'noticeReceipts', 'diaryEntries', 'attendance', 'pickups', 'staffAttendance', 'deferred', 'windows', 'summary'],
+  app.my_snapshot_0017() - array['progressEvents', 'observations', 'photos', 'lessonPlans', 'noticeReceipts', 'diaryEntries', 'attendance', 'pickups', 'staffAttendance'], 'p9_accountant_everything_else_identical');
+select is(public.my_snapshot()->'staffAttendance', (select coalesce(jsonb_agg(e order by n), '[]') from jsonb_array_elements(app.my_snapshot_0017()->'staffAttendance') with ordinality x(e, n)
+  where e->>'date' >= to_char(date_trunc('month', app.ist_today()) - interval '1 month', 'YYYY-MM-DD')), 'p9_accountant_staff_attendance_window');
+select ok(not (public.my_collection('staffAttendance') @> jsonb_build_array(jsonb_build_object('note', 'p9 sample')))
+  and public.my_collection('staffAttendance') @> jsonb_build_array(jsonb_build_object('date', (app.ist_today() - 70)::text, 'status', 'absent')), 'p9_accountant_old_days_without_notes');
+select is(jsonb_array_length(public.my_collection('noticeReceipts')), (select count(*)::int from public.notice_receipts), 'p9_accountant_reads_every_receipt_as_before');
+reset role;
+-- a sign-in the snapshot refuses gets nothing from my_collection either (blocked here; two-step, closed staff and
+-- session cut-offs go through the same app.my_link)
+update public.app_users set status = 'blocked' where user_id = '00000000-0000-4000-8000-000000000006';
+select tests.as_user('00000000-0000-4000-8000-000000000006');
+select throws_ok($$select public.my_collection('noticeReceipts')$$, '42501', null, 'p9_blocked_sign_in_gets_nothing');
+reset role;
+update public.app_users set status = 'active' where user_id = '00000000-0000-4000-8000-000000000006';
 
 select * from finish();
 rollback;

@@ -108,6 +108,81 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
     if (!snap.persona) throw new ApiError('NOT_ALLOWED', snap.status === 'signedOut' ? 'Please sign in' : 'This sign-in is not linked to the school yet');
     return snap.persona;
   }
+
+  // ---------------- collections the snapshot left out (0019: the principal's and the accountant's) ----------------
+  // snap.deferred: sent as [] — fetched whole on first use; snap.windows {name: firstDate}: a dated collection sent from
+  // that date on — older dates fetched when a read asks for them. Both through rpc my_collection (RLS-scoped, the rows
+  // and shape my_snapshot would have sent). What is loaded belongs to that one snapshot: a refresh (a write, a realtime
+  // nudge, tab focus) or a sign-out replaces the snapshot and with it everything fetched, so the next read fetches again
+  // and a merged copy older than the snapshot is never served.
+  const DATED = { diaryEntries: 'date', attendance: 'date', pickups: 'date', staffAttendance: 'date' };
+  const lazyState = new WeakMap(); // snapshot → {loaded: Map(name → 'all' | [[from, to|null]]), inflight: Map(key → Promise)}
+  const lazyOf = s => {
+    let lz = lazyState.get(s);
+    if (!lz) {
+      lz = { loaded: new Map(Object.entries(s.windows || {}).map(([name, from]) => [name, [[from, null]]])), inflight: new Map() };
+      lazyState.set(s, lz);
+    }
+    return lz;
+  };
+  const leftOut = (s, name) => (s.deferred || []).includes(name) || Boolean(s.windows && name in s.windows);
+  const covers = ([a, b], from, to) => a <= from && (b === null || (to !== null && to <= b));
+  function isLoaded(s, name, from, to) {
+    if (!leftOut(s, name)) return true;
+    const st = lazyOf(s).loaded.get(name);
+    if (st === 'all') return true;
+    return Boolean(st) && from !== null && st.some(iv => covers(iv, from, to));
+  }
+  function addInterval(list, from, to) {
+    const all = [...list, [from, to]].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+    const out = [];
+    for (const [a, b] of all) {
+      const last = out[out.length - 1];
+      if (last && (last[1] === null || a <= addDays(last[1], 1))) { if (last[1] !== null && (b === null || b > last[1])) last[1] = b; } else out.push([a, b]);
+    }
+    return out;
+  }
+  function fetchCollection(s, name, from, to) {
+    const lz = lazyOf(s);
+    const key = `${name}|${from}|${to}`;
+    if (lz.inflight.has(key)) return lz.inflight.get(key);
+    const p = (async () => {
+      const { data, error } = await sb.rpc('my_collection', { p_name: name, ...(from !== null ? { p_from: from } : {}), ...(to !== null ? { p_to: to } : {}) });
+      if (error) throw new ApiError('OFFLINE', `Could not load the school data (${error.message || error.code || 'network'})`);
+      if (snap !== s || !s.db) return; // a newer snapshot (or a sign-out) replaced this one meanwhile: dropped
+      const rows = Array.isArray(data) ? data : [];
+      if (from === null) { s.db[name] = rows; lz.loaded.set(name, 'all'); return; }
+      const k = DATED[name], inRange = r => r[k] >= from && (to === null || r[k] <= to);
+      s.db[name] = [...(s.db[name] || []).filter(r => !inRange(r)), ...rows];
+      const st = lz.loaded.get(name);
+      if (st !== 'all') lz.loaded.set(name, addInterval(st || [], from, to));
+    })().finally(() => lz.inflight.delete(key));
+    lz.inflight.set(key, p);
+    return p;
+  }
+  /**
+   * ensure(names, {from?, to?}?) — resolves when db() holds those collections (dated ones: those dates; no dates = all the
+   * server sends). Nothing to do for a snapshot that left nothing out (teacher, parent, driver) — no call is made.
+   */
+  async function ensure(names, range) {
+    const dated = range && (range.from || range.to) ? range : null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const s = snap;
+      if (!s.db) return; // signed out: db() says so
+      const jobs = [];
+      for (const name of names) {
+        const from = dated && name in DATED ? (dated.from || '0000-01-01') : null;
+        const to = dated && name in DATED ? (dated.to || null) : null;
+        if (!isLoaded(s, name, from, to)) jobs.push(fetchCollection(s, name, from, to));
+      }
+      if (!jobs.length) return;
+      await Promise.all(jobs);
+      if (snap === s) return;
+      // the snapshot was replaced while loading: what was fetched went with it; load again for the new one
+    }
+    throw new ApiError('OFFLINE', 'The school data kept changing while loading; please try again');
+  }
+  const summary = key => (snap.db && snap.summary && snap.summary[key]) || null;
   // ---------------- offline register queue ----------------
   const queue = createOfflineQueue({
     store: queueStore || (() => indexedDbQueueStore().catch(e => { console.error('offline register kept in memory only:', e && e.message); return memoryQueueStore(); })),
@@ -183,7 +258,7 @@ export async function createRemoteApi(config, { createSurface, ApiError, toApiEr
   // the administration module (remote-admin.js): appUsers for who-can-see come from the account desk; parents see a child
   // only with live app_account consent, as the server authorizes them
   let adminRemote = null;
-  const surface = createSurface({ db, me, clock, cmd, appUsers: () => adminRemote.appUsers(), requireConsent: true });
+  const surface = createSurface({ db, me, clock, cmd, appUsers: () => adminRemote.appUsers(), requireConsent: true, need: ensure, summary });
   const { people, notices, threads, calendar, transport, fees, attendance, diary, audit, importHelpers, curriculum, observations, progress, reports, rights, announcement } = surface;
   const oversight = surface.oversight;
   // a day's diary read receipts go together, followed by ONE snapshot reload instead of one per entry

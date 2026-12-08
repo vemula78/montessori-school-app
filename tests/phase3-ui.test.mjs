@@ -794,7 +794,9 @@ const Settings = await import('../src/ui/screens/settings-real.js');
 test('retention card: five periods, empty = not decided, due counts shown, whole months only, saved through api.admin.setRetention', async () => {
   const saved = [];
   const preview = { asOf: '2026-10-02', leftWithoutDate: ['stu-9'], categories: { photos: { months: 6, students: 2, due: 5 }, observations: { months: null, students: 0, due: 0 }, diary: { months: null, students: 0, due: 0 }, attendance: { months: null, students: 0, due: 0 }, messages: { months: null, students: 0, due: 0 } } };
-  const api = { admin: { retentionPreview: async () => preview, setRetention: async (v) => { saved.push(v); } } };
+  // the count of ready photos comes from api.photos.stored() (0019: the principal's snapshot has no photo rows; which rows
+  // count is tested in w9-snapshot-defer)
+  const api = { admin: { retentionPreview: async () => preview, setRetention: async (v) => { saved.push(v); } }, photos: { stored: async () => ({ count: 1, bytes: 250 * 1024 }) } };
   const db = { school: { retention: { photosMonthsAfterLeaving: 6, observationsMonthsAfterLeaving: null, diaryMonthsAfterLeaving: null, attendanceMonthsAfterLeaving: null, messagesMonthsAfterLeaving: null } },
     students: [{ status: 'active' }, { status: 'active' }, { status: 'left' }], photos: [{ status: 'ready', bytes: 250 * 1024 }, { status: 'deleted', bytes: 999 }] };
   const host = fake();
@@ -810,7 +812,7 @@ test('retention card: five periods, empty = not decided, due counts shown, whole
   assert.match(html, /draft until the school confirms it/);
   assert.match(html, /Fee records are never deleted/);
   assert.match(html, /up to 100 photos/);
-  assert.match(html, /Photos stored[^<]*: 1,/, 'only ready photos are counted');
+  assert.match(html, /Photos stored[^<]*: 1, about 0\.2 MB/, 'the count and size api.photos.stored() gives');
   const form = host.querySelector('#ret-form');
   const val = (k, v) => { host.querySelector(`input[name="${k}"]`).value = v; };
   val('photosMonthsAfterLeaving', '6'); val('observationsMonthsAfterLeaving', ''); val('diaryMonthsAfterLeaving', ' 12 '); val('attendanceMonthsAfterLeaving', ''); val('messagesMonthsAfterLeaving', '');
