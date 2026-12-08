@@ -35,8 +35,8 @@ async function table(ctx) {
     `<a class="btn sm ghost no-print" href="${esc(ctx.href('/slips'))}">&larr; Requests</a><button class="btn sm no-print" data-act="print">Print</button>`)}
     ${s.details ? `<p>${esc(s.details)}</p>` : ''}
     <p><strong>${esc(t.counts.replied)} of ${esc(t.counts.children)} replied</strong>${s.kind === 'permission' ? ` &middot; Yes ${esc(t.counts.yes)} &middot; No ${esc(t.counts.no)}` : ` &middot; ${esc(t.counts.attending)} attending`} &middot; No reply ${esc(t.counts.noReply)}</p>
-    ${t.rows.length ? `<table class="table"><thead><tr><th>Child</th><th>Programme</th><th>Answer</th><th>Note</th><th>Family</th></tr></thead><tbody>
-      ${t.rows.map((r) => `<tr><td>${esc(r.studentName)}</td><td>${esc(r.programName)}</td>
+    ${t.rows.length ? `<table class="table"><thead><tr><th scope="col">Child</th><th scope="col">Programme</th><th scope="col">Answer</th><th scope="col">Note</th><th scope="col">Family</th></tr></thead><tbody>
+      ${t.rows.map((r) => `<tr><th scope="row">${esc(r.studentName)}</th><td>${esc(r.programName)}</td>
         <td>${r.at ? badge(answerText(r, s.kind), r.answer === 'no' ? 'bad' : 'ok') : badge('No reply', 'warn')}</td><td>${esc(r.note || '')}</td>
         <td>${r.at ? `<small>${esc(r.guardianName || DASH)}, ${esc(fdatetime(r.at))}</small>` : r.phones.map((ph) => `<a href="${esc(telHref(ph.phone))}">${esc(ph.name)}: ${esc(ph.phone)}</a>`).join('<br>') || DASH}</td></tr>`).join('')}
       </tbody></table>` : empty('No children are asked', '')}`;
@@ -49,7 +49,7 @@ async function staffList(ctx) {
     ${rows.length ? `<ul class="list card-list">${rows.map((s) => `<li><div class="row between"><a href="${esc(ctx.href('/slips', { id: s.id }))}" style="text-decoration:none;color:inherit"><div class="item-title">${esc(s.title)}</div>
       <small>${esc(s.kindLabel)} &middot; ${esc(s.audience)} &middot; reply by ${esc(fdate(s.replyBy))}${s.eventDate ? ` &middot; event ${esc(fdate(s.eventDate))}` : ''}</small></a>
       <div class="row" style="gap:6px">${badge(`${s.counts.replied}/${s.counts.children} replied`, s.counts.noReply ? 'warn' : 'ok')}${s.open ? '' : badge('Closed', 'mute')}
-      ${s.canClose ? `<button class="btn sm" data-close="${esc(s.id)}">Close</button>` : ''}</div></div></li>`).join('')}</ul>`
+      ${s.canClose ? `<button class="btn sm" data-close="${esc(s.id)}" aria-label="${esc(`Close ${s.title}`)}">Close</button>` : ''}</div></div></li>`).join('')}</ul>`
     : empty('No requests yet', 'Use "Ask families" for a permission slip or an RSVP.')}`;
   ctx.el.addEventListener('click', async (e) => {
     if (e.target.closest('[data-act="new"]') && await createForm(ctx)) { toast('Sent'); ctx.rerender(); }
@@ -66,9 +66,9 @@ async function parentList(ctx) {
       ${s.details ? `<div>${esc(s.details)}</div>` : ''}
       ${s.children.map((c) => `<div class="row between"><span><strong>${esc(c.firstName)}</strong>: ${c.reply ? esc(answerText(c.reply, s.kind)) : 'not answered'}</span>
         ${s.open ? (s.kind === 'permission'
-          ? `<span class="row" style="gap:6px"><button class="btn sm${c.reply?.answer === 'yes' ? ' primary' : ''}" data-slip="${esc(s.id)}" data-child="${esc(c.studentId)}" data-answer="yes">Yes</button>
-             <button class="btn sm${c.reply?.answer === 'no' ? ' primary' : ''}" data-slip="${esc(s.id)}" data-child="${esc(c.studentId)}" data-answer="no">No</button></span>`
-          : `<button class="btn sm" data-slip="${esc(s.id)}" data-child="${esc(c.studentId)}" data-rsvp="1">${c.reply ? 'Change' : 'Reply'}</button>`) : ''}</div>`).join('')}</div>`).join('')
+          ? `<span class="row" style="gap:6px"><button class="btn sm${c.reply?.answer === 'yes' ? ' primary' : ''}" data-slip="${esc(s.id)}" data-child="${esc(c.studentId)}" data-answer="yes" aria-label="${esc(`Yes for ${c.firstName}`)}" aria-pressed="${c.reply?.answer === 'yes'}">Yes</button>
+             <button class="btn sm${c.reply?.answer === 'no' ? ' primary' : ''}" data-slip="${esc(s.id)}" data-child="${esc(c.studentId)}" data-answer="no" aria-label="${esc(`No for ${c.firstName}`)}" aria-pressed="${c.reply?.answer === 'no'}">No</button></span>`
+          : `<button class="btn sm" data-slip="${esc(s.id)}" data-child="${esc(c.studentId)}" data-rsvp="1" aria-label="${esc(`${c.reply ? 'Change' : 'Reply'} for ${c.firstName}`)}">${c.reply ? 'Change' : 'Reply'}</button>`) : ''}</div>`).join('')}</div>`).join('')
     || empty('Nothing to answer', 'Requests from the school for your children show here.')}</div>`;
   ctx.el.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-slip]');

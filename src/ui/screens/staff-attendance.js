@@ -12,8 +12,8 @@ const COLS = [['present', 'Present'], ['halfDay', 'Half day'], ['late', 'Late'],
 
 function sheetHtml(sh) {
   return `<p>${esc(sh.workingDays)} working day${sh.workingDays === 1 ? '' : 's'} up to ${esc(fdate(sh.to))}</p>
-    <table class="table"><thead><tr><th>Staff member</th>${COLS.map(([, l]) => `<th>${esc(l)}</th>`).join('')}</tr></thead><tbody>
-    ${sh.rows.map((r) => `<tr><td>${esc(r.name)}</td>${COLS.map(([k]) => `<td>${esc(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    <table class="table"><thead><tr><th scope="col">Staff member</th>${COLS.map(([, l]) => `<th scope="col">${esc(l)}</th>`).join('')}</tr></thead><tbody>
+    ${sh.rows.map((r) => `<tr><th scope="row">${esc(r.name)}</th>${COLS.map(([k]) => `<td>${esc(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
 async function markForm(ctx, row, date) {
@@ -40,16 +40,16 @@ async function coverForm(ctx, need, date) {
 async function principal(ctx) {
   const date = ctx.query.date || todayISO();
   const [day, needed] = await Promise.all([ctx.api.staffAttendance.day({ date }), ctx.api.cover.needed({ date })]);
-  ctx.el.innerHTML = `${pageHead('Staff attendance', fdate(date), `<a class="btn sm" href="${esc(ctx.href('/staff-attendance', { view: 'month' }))}">Monthly sheet</a>`)}
+  ctx.el.innerHTML = `${pageHead('Staff attendance', fdate(date), `<a class="btn sm" href="${esc(ctx.href('/staff-attendance', { view: 'month' }))}">Monthly sheet</a><a class="btn sm" href="${esc(ctx.href('/ratios', { date }))}">Ratios</a>`)}
     <div class="row" style="margin-bottom:12px"><input type="date" data-filter="date" value="${esc(date)}" aria-label="Date"></div>
     ${day.working ? `<ul class="list card-list">${day.rows.map((r, i) => `<li><div class="row between"><div><div class="item-title">${esc(r.name)}</div>
       <small>${esc(r.role)}${r.self ? ' &middot; checked in themself' : ''}${r.fromLeave ? ' &middot; from approved leave' : ''}${r.note ? ` &middot; ${esc(r.note)}` : ''}</small></div>
-      <div class="row" style="gap:6px">${badge(`${r.statusLabel}${r.time ? ` ${r.time}` : ''}`, r.status ? KIND[r.status] : 'mute')}<button class="btn sm" data-mark="${esc(i)}">${r.status && !r.fromLeave ? 'Correct' : 'Mark'}</button></div></div></li>`).join('')}</ul>`
+      <div class="row" style="gap:6px">${badge(`${r.statusLabel}${r.time ? ` ${r.time}` : ''}`, r.status ? KIND[r.status] : 'mute')}<button class="btn sm" data-mark="${esc(i)}" aria-label="${esc(`${r.status && !r.fromLeave ? 'Correct' : 'Mark'} ${r.name}`)}">${r.status && !r.fromLeave ? 'Correct' : 'Mark'}</button></div></div></li>`).join('')}</ul>`
     : empty('Not a working day', '')}
     <h2 style="margin-top:20px">Cover</h2>
     ${needed.length ? `<ul class="list card-list">${needed.map((n, i) => `<li><div class="row between"><div><div class="item-title">${esc(n.programName)}</div>
       <small>${esc(n.staffName)} is ${n.status === 'onLeave' ? 'on leave' : 'absent'}${n.cover ? ` &middot; covered by ${esc(n.cover.coverName)}` : ''}</small></div>
-      <button class="btn sm${n.cover ? '' : ' primary'}" data-cover="${esc(i)}">${n.cover ? 'Change' : 'Assign cover'}</button></div></li>`).join('')}</ul>`
+      <button class="btn sm${n.cover ? '' : ' primary'}" data-cover="${esc(i)}" aria-label="${esc(`${n.cover ? 'Change' : 'Assign'} cover for ${n.programName}`)}">${n.cover ? 'Change' : 'Assign cover'}</button></div></li>`).join('')}</ul>`
     : empty('No teacher is away', '')}`;
   ctx.el.addEventListener('change', (e) => { if (e.target.dataset?.filter === 'date') ctx.setQuery({ date: e.target.value || undefined }); });
   ctx.el.addEventListener('click', async (e) => {

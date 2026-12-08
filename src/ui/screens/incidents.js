@@ -51,8 +51,8 @@ function reportHtml(r, parent) {
     ${line('Follow-up', r.followUp)}
     <small>Recorded by ${esc(r.recordedByName || DASH)}, ${esc(fdatetime(r.recordedAt))}${r.reviewedAt ? ` &middot; reviewed by ${esc(r.reviewedByName || DASH)}, ${esc(fdatetime(r.reviewedAt))}` : ''}
       ${r.ackAt ? ` &middot; acknowledged by ${esc(r.ackByName || 'a parent')}, ${esc(fdatetime(r.ackAt))}${r.ackComment ? `: "${esc(r.ackComment)}"` : ''}` : ''}</small>
-    <div class="row">${r.canReview ? `<button class="btn sm primary" data-review="${esc(r.id)}">Reviewed: share with the parents</button>` : ''}
-      ${r.canAck ? `<button class="btn sm primary" data-ack="${esc(r.id)}">I have read this</button>` : ''}</div></div>`;
+    <div class="row">${r.canReview ? `<button class="btn sm primary" data-review="${esc(r.id)}" aria-label="${esc(`Reviewed: share the report about ${r.studentName} with the parents`)}">Reviewed: share with the parents</button>` : ''}
+      ${r.canAck ? `<button class="btn sm primary" data-ack="${esc(r.id)}" aria-label="${esc(`I have read this report about ${r.studentName}`)}">I have read this</button>` : ''}</div></div>`;
 }
 
 export async function render(ctx) {

@@ -1,6 +1,6 @@
 // Role-specific landing page. A failed read is shown as "unavailable" (a dash), never as an empty or healthy result.
 import { todayISO, addDays } from '../../domain/dates.js';
-import { esc, icon, money, fdate, fdatetime, badge, empty, fullName, indexBy, errMessage, isDueNow, DASH } from '../components.js';
+import { esc, icon, money, fdate, fdatetime, badge, empty, fullName, indexBy, errMessage, isDueNow, ratioText, DASH } from '../components.js';
 import { mountInstall } from '../install.js';
 import { openRequestCount } from './admin.js';
 
@@ -238,6 +238,8 @@ async function adminHome(ctx) {
   let inc = null, cov = []; // Phase 5: incident reports to review or unacknowledged; programmes without cover today
   try { inc = await api.incidents.attention(); } catch { /* the Incidents page shows them */ }
   try { cov = (await api.cover.needed({})).filter((n) => !n.cover); } catch { /* the Staff attendance page shows them */ }
+  let ratioRows = null; // Phase 7B: the ratio card (its own page has the detail)
+  try { ratioRows = (await api.ratios.today({})).rows.filter((r) => r.working); } catch { /* the Ratios page shows it */ }
   const evs = await upcomingEvents(ctx);
   const notices = indexBy(db.notices);
   const awaiting = db.noticeReceipts.filter((r) => notices.get(r.noticeId)?.requiresAck && !r.ackAt);
@@ -289,6 +291,7 @@ async function adminHome(ctx) {
       ${kpi('buses on the road', busFail ? DASH : esc(active))}
     </div>
     ${attention}
+    ${ratioRows && ratioRows.length ? `<h2 style="margin-top:20px">Adults and children today</h2><a class="card link" href="#/ratios" style="display:block"><ul class="list">${ratioRows.map((r) => `<li><div class="row between"><span>${esc(r.name)}</span><strong>${esc(ratioText(r))}</strong></div></li>`).join('')}</ul></a>` : ''}
     <h2 style="margin-top:20px">Coming up</h2>${eventList(evs)}
     <h2 style="margin-top:20px">Go to</h2>
     <div class="grid cols-3">${tile('#/notices', 'bell', 'Notices', 'Send and track acknowledgements')}${tile('#/calendar', 'calendar', 'Calendar', 'Holidays, events, CSV import')}${tile('#/attendance', 'check', 'Attendance')}${tile('#/learning', 'learn', 'Learning', 'Observations, progress, reports, curriculum')}${tile('#/bus', 'bus', 'Bus fleet')}${tile('#/fees', 'rupee', 'Fees')}${tile('#/reports', 'chart', 'Reports')}</div>`;

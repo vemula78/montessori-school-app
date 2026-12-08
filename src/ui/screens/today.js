@@ -74,7 +74,7 @@ export async function render(ctx) {
 
   const next = addDays(date, 1);
   ctx.el.innerHTML = `${pageHead('Today at school', fullName(kid))}
-    ${kids.length > 1 ? `<div class="seg" role="tablist" style="margin-bottom:10px">${kids.map((k) => `<button role="tab" aria-pressed="${k.id === kid.id}" data-kid="${esc(k.id)}">${esc(k.firstName)}</button>`).join('')}</div>` : ''}
+    ${kids.length > 1 ? `<div class="seg" role="group" aria-label="Child" style="margin-bottom:10px">${kids.map((k) => `<button aria-pressed="${k.id === kid.id}" data-kid="${esc(k.id)}">${esc(k.firstName)}</button>`).join('')}</div>` : ''}
     <div class="row" style="margin-bottom:12px">
       <button class="btn sm" id="t-prev" aria-label="Previous day">&larr;</button><input type="date" id="t-date" value="${esc(date)}" max="${esc(today)}" style="width:auto" aria-label="Date"><button class="btn sm" id="t-next" aria-label="Next day" ${next > today ? 'disabled' : ''}>&rarr;</button>
       <span class="muted">${date === today ? 'Today, ' : ''}${fdate(date)}</span></div>

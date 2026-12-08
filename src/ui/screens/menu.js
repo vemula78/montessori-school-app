@@ -11,8 +11,8 @@ const field = (label, inner) => `<label class="field"><span class="lbl">${esc(la
 function weekTable(days, meals, allergens) {
   const tag = (a) => allergens.find((x) => x.key === a)?.label ?? a;
   const cell = (m) => (m ? `${esc(m.name)}${m.allergens.length ? `<br><small>${m.allergens.map((a) => badge(tag(a), 'warn')).join(' ')}</small>` : ''}` : '<small>—</small>');
-  return `<table class="table"><thead><tr><th>Day</th>${meals.map((m) => `<th>${esc(m.label)}</th>`).join('')}</tr></thead><tbody>
-    ${days.map((d, i) => `<tr><td>${esc(DAY[i])} ${esc(fdate(d.date))}</td>${meals.map((m) => `<td>${cell(d.meals?.[m.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  return `<table class="table"><thead><tr><th scope="col">Day</th>${meals.map((m) => `<th scope="col">${esc(m.label)}</th>`).join('')}</tr></thead><tbody>
+    ${days.map((d, i) => `<tr><th scope="row">${esc(DAY[i])} ${esc(fdate(d.date))}</th>${meals.map((m) => `<td>${cell(d.meals?.[m.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
 async function editForm(ctx, monday, programId) {
@@ -24,7 +24,7 @@ async function editForm(ctx, monday, programId) {
     fieldsHtml: dates.map((d, i) => `<fieldset class="card"><legend>${esc(DAY[i])} ${esc(fdate(d))}</legend>${meals.map((m) => {
       const it = stored?.days?.[d]?.[m.key];
       return `<div class="grid cols-2">${field(m.label, `<input name="${esc(name(d, m.key))}" maxlength="80" value="${esc(it?.name ?? '')}">`)}
-        <div class="row" style="gap:8px;flex-wrap:wrap">${allergens.map((a) => `<label><input type="checkbox" name="${esc(name(d, m.key))}|a" value="${esc(a.key)}"${it?.allergens.includes(a.key) ? ' checked' : ''}> ${esc(a.label)}</label>`).join('')}</div></div>`;
+        <div class="row" style="gap:8px;flex-wrap:wrap">${allergens.map((a) => `<label><input type="checkbox" name="${esc(name(d, m.key))}|a" value="${esc(a.key)}" aria-label="${esc(`${DAY[i]} ${m.label}: ${a.label}`)}"${it?.allergens.includes(a.key) ? ' checked' : ''}> ${esc(a.label)}</label>`).join('')}</div></div>`;
     }).join('')}</fieldset>`).join(''),
     onSubmit: (v) => {
       const days = {};

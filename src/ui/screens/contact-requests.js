@@ -59,11 +59,11 @@ async function principalView(ctx) {
     <div class="seg" style="margin-bottom:12px">${TABS.map(([v, l]) => `<button data-status="${esc(v)}" aria-pressed="${status === v}">${esc(l)}${count(v) ? ` (${esc(count(v))})` : ''}</button>`).join('')}</div>
     ${rows.length ? `<ul class="list card-list">${rows.map((r) => `<li><div class="stack">
       <div class="row between"><div class="item-title">${esc(r.guardianName || DASH)}</div>${badge(...(STATUS_BADGE[r.status] || [r.status, 'mute']))}</div>
-      <div class="tablewrap"><table><thead><tr><th>Detail</th><th>Now</th><th>Asked for</th></tr></thead><tbody>
-        ${r.fields.map((f) => `<tr><td>${esc(f.label || LABEL[f.key] || f.key)}</td><td>${esc(f.current || DASH)}</td><td><strong>${esc(f.value || DASH)}</strong></td></tr>`).join('')}
+      <div class="tablewrap"><table><thead><tr><th scope="col">Detail</th><th scope="col">Now</th><th scope="col">Asked for</th></tr></thead><tbody>
+        ${r.fields.map((f) => `<tr><th scope="row">${esc(f.label || LABEL[f.key] || f.key)}</th><td>${esc(f.current || DASH)}</td><td><strong>${esc(f.value || DASH)}</strong></td></tr>`).join('')}
       </tbody></table></div>
       ${answerLine(r)}
-      ${r.status === 'open' ? `<div class="row"><button class="btn primary" data-act="approve" data-id="${esc(r.id)}">Approve and change</button><button class="btn" data-act="decline" data-id="${esc(r.id)}">Decline</button></div>` : ''}
+      ${r.status === 'open' ? `<div class="row"><button class="btn primary" data-act="approve" data-id="${esc(r.id)}" aria-label="${esc(`Approve and change for ${r.guardianName || 'this family'}`)}">Approve and change</button><button class="btn" data-act="decline" data-id="${esc(r.id)}" aria-label="${esc(`Decline the request from ${r.guardianName || 'this family'}`)}">Decline</button></div>` : ''}
     </div></li>`).join('')}</ul>` : empty(status === 'open' ? 'Nothing waiting' : 'None yet', status === 'open' ? 'No family has asked for a change.' : '')}`;
   ctx.el.querySelectorAll('[data-status]').forEach((b) => b.addEventListener('click', () => ctx.setQuery({ status: b.dataset.status })));
   ctx.el.addEventListener('click', async (e) => {

@@ -1186,6 +1186,36 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     cancel: cmd('cover.cancel'),
   };
 
+  // ---- staff-to-child ratio per programme for a day (Phase 7B, read-only, principal): children from the register, adults from
+  // the staff attendance. The owner has set no target, so the numbers are shown without a verdict.
+  const ratios = {
+    /** today({date?}) → {date, rows:[{programId, name, working, enrolled, present, late, absent, leave, unmarked, attending,
+     *  staff:[{staffId, name, status, statusLabel, counted, viaCover}], staffPresent, staffNotMarked, halfDay}]} */
+    today: op(({ date } = {}) => {
+      allow('admin'); const d = db(); const t = date || today();
+      const cover = (d.coverAssignments || []).filter(c => c.status === 'active' && c.date === t);
+      const covering = new Set(cover.map(c => c.coverStaffId)); // a teacher covering a room today is counted there only
+      const teachers = d.staff.filter(s => s.role === 'teacher' && s.active !== false);
+      const rows = d.programs.map(p => {
+        const working = isWorkingDayISO(d, t, p.id);
+        const kids = d.students.filter(s => s.status === 'active' && s.programId === p.id);
+        const c = { present: 0, late: 0, absent: 0, leave: 0, unmarked: 0 };
+        for (const k of kids) { const r = (d.attendance || []).find(a => a.date === t && a.studentId === k.id); if (r && r.status in c) c[r.status]++; else c.unmarked++; }
+        // away (absent, on leave) is never counted; "not marked" is not counted either, except a cover teacher the principal has named
+        const view = (s, viaCover) => { const st = SA.dayStatus(d, s.id, t);
+          const counted = ['present', 'halfDay', 'late'].includes(st.status) || (viaCover && !st.status);
+          return { staffId: s.id, name: fullName(s), status: st.status, statusLabel: st.status ? SA.statusLabel(st.status) : 'Not marked', counted, viaCover }; };
+        const own = teachers.filter(s => (s.programIds || []).includes(p.id) && !covering.has(s.id)).map(s => view(s, false));
+        const covers = cover.filter(x => x.programId === p.id).map(x => byId(d.staff, x.coverStaffId)).filter(Boolean).map(s => view(s, true));
+        const staff = [...own, ...covers].sort((a, b) => a.name.localeCompare(b.name));
+        return { programId: p.id, name: p.name, working, enrolled: kids.length, ...c, attending: c.present + c.late, staff,
+          staffPresent: staff.filter(x => x.counted).length, staffNotMarked: staff.filter(x => !x.status).length,
+          halfDay: staff.filter(x => x.counted && x.status === 'halfDay').length };
+      });
+      return { date: t, rows: rows.sort((a, b) => a.name.localeCompare(b.name)) };
+    }),
+  };
+
   // ---- contact-detail requests (slice 'contacts', schema v10): a parent their own; the principal all (RLS 0016)
   const filedNewest = (a, b) => (a.filedAt < b.filedAt ? 1 : a.filedAt > b.filedAt ? -1 : 0);
   const contacts = {
@@ -1208,7 +1238,7 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
 
   return { contacts, people, setup, notices, threads, calendar, transport, fees, attendance, diary, care, audit, importHelpers, curriculum, observations, progress, reports, photos, rights, announcement, oversight,
     school, evaluations, signatures, health, ptm, learning, hr, medication, staffDocs, analytics, admissions, inventory,
-    incidents, slips, menu, staffAttendance, cover, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
+    incidents, slips, menu, staffAttendance, cover, ratios, helpers: { tripOut, seeInvoice, seePayment, visibleGuardianIds, photoRows } };
 }
 
 /**
@@ -1815,7 +1845,7 @@ export function createApi(opts = {}) {
     curriculum, observations, progress, reports, photos, rights: surface.rights, oversight: surface.oversight,
     auth, consent, push, import: imports, reminders, school: surface.school, evaluations, signatures, health: surface.health, ptm: surface.ptm, learning: surface.learning, hr: surface.hr,
     medication: surface.medication, staffDocs: surface.staffDocs, analytics: surface.analytics, admissions: surface.admissions, inventory: surface.inventory,
-    incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover, contacts: surface.contacts,
+    incidents: surface.incidents, slips: surface.slips, menu: surface.menu, staffAttendance: surface.staffAttendance, cover: surface.cover, contacts: surface.contacts, ratios: surface.ratios,
     /** test hook */
     _storage: () => storage,
   };

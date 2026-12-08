@@ -165,7 +165,7 @@ function scheduledHtml(rows) {
   return `<h2 style="margin-top:18px">Scheduled (${esc(rows.length)})</h2><p class="muted" style="font-size:.88rem">Not sent yet. Only the writer and the principal can see these.</p>
     <ul class="list card-list">${rows.map((n) => `<li><div class="row between"><div><div class="item-title">${n.important ? badge('Important', 'bad') + ' ' : ''}${esc(n.title)}</div>
       <small>${esc(n.audienceText)} &middot; sends ${esc(fdatetime(n.sendAt))}${n.authorName ? ` &middot; by ${esc(n.authorName)}` : ''}</small></div>
-      <div class="row" style="gap:6px"><button class="btn sm" data-act="edit-scheduled" data-id="${esc(n.id)}">Edit</button><button class="btn sm danger" data-act="cancel-scheduled" data-id="${esc(n.id)}">Cancel</button></div></div></li>`).join('')}</ul>`;
+      <div class="row" style="gap:6px"><button class="btn sm" data-act="edit-scheduled" data-id="${esc(n.id)}" aria-label="${esc(`Edit scheduled notice: ${n.title}`)}">Edit</button><button class="btn sm danger" data-act="cancel-scheduled" data-id="${esc(n.id)}" aria-label="${esc(`Cancel scheduled notice: ${n.title}`)}">Cancel</button></div></div></li>`).join('')}</ul>`;
 }
 
 /** Fix a sent notice: wording, files, and a reason (kept with the earlier wording; parents see "corrected"). */

@@ -82,6 +82,7 @@ const ROUTES = [
   { pattern: '/incidents', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/incidents.js') },
   { pattern: '/slips', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/slips.js') },
   { pattern: '/menu', roles: ['admin', 'teacher', 'accountant', 'parent'], load: () => import('./screens/menu.js') },
+  { pattern: '/ratios', roles: ['admin'], load: () => import('./screens/ratios.js') },
   { pattern: '/staff-attendance', roles: ['admin', 'teacher', 'accountant', 'driver'], load: () => import('./screens/staff-attendance.js') },
   { pattern: '/account', roles: ALL, demoRoles: ALL, load: () => import('./screens/account.js') },
   // ---- real app only (the demo has no such routes) ----

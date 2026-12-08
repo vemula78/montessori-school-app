@@ -34,6 +34,14 @@ export function announcementBanner(note, today) {
   return banner(note.tone === 'warn' ? 'warn' : 'info', `<strong>School notice:</strong> ${esc(note.text)}`);
 }
 
+/** One programme's ratio as words: "1 adult : 6 children", or plainly that no staff member is marked present. No target, no verdict. */
+export function ratioText(r) {
+  if (!r.staffPresent) return 'No staff marked present';
+  const n = r.attending / r.staffPresent;
+  const v = Number.isInteger(n) ? String(n) : n.toFixed(1);
+  return `1 adult : ${v} ${v === '1' ? 'child' : 'children'}`;
+}
+
 export function pageHead(title, sub = '', actionsHtml = '') {
   return `<div class="page-head"><div><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>${actionsHtml ? `<div class="row">${actionsHtml}</div>` : ''}</div>`;
 }
@@ -175,6 +183,8 @@ export function formModal({ title, fieldsHtml, submitLabel = 'Save', onSubmit, o
       }
     });
     d.showModal();
+    // focus lands on the first field, not on the close button the dialog would pick first
+    d.querySelector('.m-body input:not([type=hidden]):not([type=file]), .m-body select, .m-body textarea')?.focus?.();
     if (onOpen) onOpen(d, form);
     initial = formState(form);
   });
