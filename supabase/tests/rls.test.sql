@@ -17,11 +17,11 @@
 -- retention deletes evaluations), the evalAttendance hint of load_slice, the v5 snapshot.
 -- Migration 0011 (wave 2) from "wave 2" below: health alerts kept out of the student document, the driver's absence dates and
 -- pick-up people, teachers' trips without positions, a closed staff record closing the sign-in, the multi-row load hints.
--- Migrations 0012–0017 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A) each have their own section near the end.
+-- Migrations 0012–0018 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A, Phase 8A) each have their own section near the end.
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(497);
+select plan(511);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -1050,6 +1050,38 @@ select set_config('tests.p7_plan', (select min(id) from public.lesson_plans wher
 select lives_ok($$select public.persist('pgtap-p7', 0, jsonb_build_object('deletes', jsonb_build_object('pickupChanges', jsonb_build_array('pkx-t-5'), 'lessonPlans', jsonb_build_array(current_setting('tests.p7_plan')))))$$, 'p7_persist_may_delete_changes_and_plans');
 select is((select count(*)::int from public.pickup_changes where id = 'pkx-t-5') + (select count(*)::int from public.lesson_plans where id = current_setting('tests.p7_plan')), 0, 'p7_change_and_plan_deleted');
 select is(app.consent_version(), 'v6', 'p7_privacy_notice_v6');
+
+-- ---------------------------------------------------------------- Phase 8A (0018): load_slice windows (performance only)
+-- Pick-ups load the last 30 days unless attendanceAll; lesson plans weeks from 63 days back, plus every plan of the
+-- learningStudentId child, all with learningAll; notice receipts are built by one grouped join (same rows and shape).
+reset role;
+select has_index('public', 'pickups', 'pickups_date', 'p8_pickups_date_index');
+select has_index('public', 'lesson_plans', 'lesson_plans_week', 'p8_lesson_plans_week_index');
+select ok(jsonb_array_length(public.load_slice(array['noticeReceipts'])->'db'->'noticeReceipts') > 0, 'p8_load_slice_loads_receipts');
+select is(public.load_slice(array['noticeReceipts'])->'db'->'noticeReceipts', app.load_slice_0017(array['noticeReceipts'])->'db'->'noticeReceipts', 'p8_receipts_identical_to_0017');
+select set_config('tests.p8_old', (app.ist_today() - 40)::text, true);
+select set_config('tests.p8_week', to_char(date_trunc('week', app.ist_today() - 70), 'YYYY-MM-DD'), true);
+insert into public.pickups (id, doc) select 'pck-' || d || '-stu-01', jsonb_build_object('id', 'pck-' || d || '-stu-01', 'studentId', 'stu-01', 'date', d, 'kind', 'guardian',
+  'personId', 'grd-01', 'name', null, 'note', '', 'time', '15:30', 'history', '[]'::jsonb) from (select current_setting('tests.p8_old') d) x;
+insert into public.lesson_plans (id, doc) select 'pln-' || w || '-stu-04-pres-001', jsonb_build_object('id', 'pln-' || w || '-stu-04-pres-001', 'week', w, 'programId', 'prog-primary-a',
+  'studentId', 'stu-04', 'presentationId', 'pres-001', 'day', null, 'status', 'planned') from (select current_setting('tests.p8_week') w) x;
+select ok(not (public.load_slice(array['pickups'])->'db'->'pickups' @> jsonb_build_array(jsonb_build_object('id', 'pck-' || current_setting('tests.p8_old') || '-stu-01'))),
+  'p8_care_skips_a_pickup_older_than_30_days');
+select is(public.load_slice(array['pickups'])->'db'->'pickups', (select jsonb_agg(x order by x->>'id') from jsonb_array_elements(app.load_slice_0017(array['pickups'])->'db'->'pickups') x
+  where x->>'date' >= (app.ist_today() - 30)::text), 'p8_care_pickups_are_0017_s_last_30_days');
+select is(jsonb_array_length(public.load_slice(array['pickups'], '{"attendanceAll":true}')->'db'->'pickups'), (select count(*)::int from public.pickups), 'p8_attendance_all_loads_every_pickup');
+select ok(not (public.load_slice(array['lessonPlans'])->'db'->'lessonPlans' @> jsonb_build_array(jsonb_build_object('id', 'pln-' || current_setting('tests.p8_week') || '-stu-04-pres-001'))),
+  'p8_learning_skips_a_plan_older_than_63_days');
+select ok(public.load_slice(array['lessonPlans'], '{"learningStudentId":"stu-04"}')->'db'->'lessonPlans' @> jsonb_build_array(jsonb_build_object('id', 'pln-' || current_setting('tests.p8_week') || '-stu-04-pres-001')),
+  'p8_learning_child_hint_loads_all_their_plans');
+select ok(not (public.load_slice(array['lessonPlans'], '{"learningStudentId":"stu-01"}')->'db'->'lessonPlans' @> jsonb_build_array(jsonb_build_object('id', 'pln-' || current_setting('tests.p8_week') || '-stu-04-pres-001'))),
+  'p8_another_child_hint_skips_it');
+select is(jsonb_array_length(public.load_slice(array['lessonPlans'], '{"learningAll":true}')->'db'->'lessonPlans'), (select count(*)::int from public.lesson_plans), 'p8_learning_all_loads_every_plan');
+select is(public.load_slice(array['pickups', 'lessonPlans', 'noticeReceipts'])->'db'->>'schemaVersion', '11', 'p8_schema_version_unchanged');
+select is(public.load_slice(array['students', 'pickupContacts', 'notices'])->'db', app.load_slice_0017(array['students', 'pickupContacts', 'notices'])->'db', 'p8_other_collections_pass_through');
+select tests.as_user('00000000-0000-4000-8000-000000000001'); -- principal
+select throws_ok($$select app.load_slice_0017('{students}'::text[], '{}'::jsonb)$$, '42501', null, 'p8_signed_in_user_cannot_call_the_wrapped_load_slice');
+reset role;
 
 select * from finish();
 rollback;

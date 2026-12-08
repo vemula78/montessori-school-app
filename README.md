@@ -426,7 +426,49 @@ One migration (`0017_pickup_changes_lesson_planner.sql`, **not yet applied to th
   `see_pickup_change`, `plan_lessons`, `give_planned_lesson`. Tests: `tests/w7-pickup-changes`, `tests/w7-planner`, the
   pgTAP Phase 7A section, `tests-supabase/w7.test.mjs`.
 
+### Performance (Phase 8A, migration 0018)
 
+`npm run perf` (`scripts/perf-snapshot.mjs`, local stack only, after `npm run test:db`) adds a year of school life to the
+local seed through `public.persist` — 150 children in 6 programmes, 138 guardians with sign-ins and consents, 15 staff,
+every school day's attendance, 4 diary entries per child per day, pick-ups, 2 observations and ~3 progress records per
+child per week, 3 plan items per child per week, 250 notices with ~20,500 receipts, incidents, slips, menus, staff
+attendance and leave, medicines, pick-up changes, contact requests, two years of invoices and payments (311,000 rows; fake
+data generated in the script, never written to `seed.sql`) — then times `my_snapshot()` per role (5 runs, median) inside
+the database (`set local role authenticated` + JWT claims, as PostgREST does) and over HTTP, `load_slice` per slice, and
+one command per heavy slice through the command function when `npm run functions` is serving. Run `npm run test:db`
+afterwards. Measured on 08-Dec-2026 (MacBook, Colima):
+
+| my_snapshot() as | rows | payload | in DB | over HTTP | target |
+|---|---:|---:|---:|---:|---:|
+| parent, 2 children | 994 | 0.3 MB | 170 ms | 186 ms | 400 ms |
+| parent, 1 child | 625 | 0.2 MB | 145 ms | 141 ms | 400 ms |
+| teacher (25 children) | 12,998 | 3.0 MB | 222 ms | 240 ms | 800 ms |
+| principal | 76,023 | 17.7 MB | 940 ms | 1,058 ms | 1,500 ms |
+| accountant | 26,624 | 4.1 MB | 305 ms | 286 ms | 1,500 ms |
+| driver | 317 | 0.1 MB | 48 ms | 45 ms | — |
+
+The snapshot met every target before any change and is not changed. `load_slice`, which every command runs first, did
+not scale: care loaded every pick-up ever recorded (36,000 rows, 10 MB) and learning every lesson-plan item (23,000
+rows, 9.5 MB), and each wrapper since 0009 copies the whole result again. Migration 0018 wraps it (the 0004–0017
+pattern): pick-ups of the last 30 days (a pick-up is recorded at most 7 days late; all of them with `attendanceAll`, which
+retention and the family export pass), plan weeks from 63 days back plus every plan of the `learningStudentId` child (all
+with `learningAll`), and notice receipts built by one grouped join instead of a sub-query per receipt (same rows, same
+shape; pgTAP compares them with 0017's). Indexes `pickups (date)` and `lesson_plans (week)`.
+
+| | before (0017) | after (0018) |
+|---|---:|---:|
+| `load_slice` care | 489 ms, 10.1 MB | 19 ms, 1.1 MB |
+| `load_slice` learning | 96 ms, 9.8 MB | 35 ms, 1.9 MB |
+| `load_slice` messaging | 280 ms, 3.2 MB | 84 ms, 3.2 MB |
+| teacher `pickup.record` (round trip) | 663 ms | 65 ms |
+| teacher `observations.add` | 289 ms | 84 ms |
+| parent `notices.markRead` | 314 ms | 179 ms |
+| teacher `diary.add` (unchanged slice) | 110 ms | 106 ms |
+
+The principal's snapshot is the largest: 17.7 MB, of which notice receipts (20,651, every family's read state of every
+notice) and the latest progress per child and presentation (14,882) are most; it is under its target locally, but over a
+phone connection the payload, not the database, will dominate. A window on either would change what the principal's
+Notices and Progress screens show, so it is left for an owner decision.
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.
