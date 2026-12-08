@@ -514,7 +514,7 @@ export function buildSeed(now = new Date()) {
   reportFor('Vivaan', 'draft');
 
   // ---------------------------------------------------------------- the weekly lesson planner (schema v11, Primary A)
-  // This week: the next lesson in two areas for four children (from the next-lessons suggestions), three given on Monday
+  // This week: the next lesson in two areas for four children (from the next-lessons suggestions), three given on their planned days (those that have come)
   // through the same progress record as the Progress tab; last week: two lessons, one given, one offered as "not yet given".
   {
     const teacher = tea(ID.tPA);
@@ -529,7 +529,8 @@ export function buildSeed(now = new Date()) {
     give(prev.items[0], last);
     const items = kids.slice(0, 4).flatMap((k, i) => nextFor(k).slice(0, 2).map((pid, j) => ({ studentId: k.id, presentationId: pid, day: planWeekDays(week)[(i + j) % 5] })));
     const plan = addPlanItems(db, { programId: P.pa, week, items }, ctxAt(addDays(week, -2), teacher, 17, 30));
-    for (const it of plan.items.slice(0, 3)) give(it, week);
+    // a lesson is given on its planned day, and only when that day has come (the seed is relative to today)
+    for (const it of plan.items.slice(0, 3)) if (it.day && it.day <= today) give(it, it.day);
   }
 
   // ---------------------------------------------------------------- signatures (drawn scribbles, src/seed/signatures.js) and Progress Reports

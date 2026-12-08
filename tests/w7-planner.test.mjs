@@ -224,3 +224,29 @@ test('screen #/planner: the week grid, suggestions, Given and Remove, the not-ye
   assert.match(app, /pattern: '\/planner', roles: \['admin', 'teacher'\]/);
   assert.match(read('src/ui/print.css'), /planner-grid/);
 });
+
+test('the principal opens on the first programme with lessons planned for the week (the Toddler room has none), an explicit ?program= wins', async () => {
+  const api = await mkApi();
+  const mod = await import('../src/ui/screens/planner.js');
+  assert.match(await draw(api, ADMIN, mod, {}), /Primary A, week of/);
+  assert.match(await draw(api, ADMIN, mod, { program: 'prog-toddler' }), /Toddler Community, week of/);
+  assert.match(await draw(api, TEACHER_PB, mod, {}), /Primary B, week of/, 'a teacher opens on their own programme');
+  const db = api.getDb();
+  db.lessonPlans.length = 0;
+  assert.match(await draw(api, ADMIN, mod, {}), /Toddler Community, week of/, 'nothing planned anywhere: the first programme');
+});
+
+test('the seed: a given lesson is dated its planned day, never before it and never after today', () => {
+  for (const now of [NOW, new Date(Date.UTC(2026, 9, 5, 5)), new Date(Date.UTC(2026, 9, 4, 5)), new Date(Date.UTC(2026, 9, 6, 5))]) {
+    const db = buildSeed(now);
+    const today = now.toISOString().slice(0, 10);
+    const given = db.lessonPlans.filter(i => i.status === 'given');
+    assert.ok(given.length >= 1);
+    for (const i of given) {
+      const d = i.givenAt.slice(0, 10);
+      if (i.day) assert.equal(d, i.day, `${i.id} given on its planned day`);
+      assert.ok(d <= today, `${i.id} not given in the future`);
+    }
+    for (const i of db.lessonPlans.filter(x => x.status === 'planned')) assert.ok(!i.givenAt);
+  }
+});

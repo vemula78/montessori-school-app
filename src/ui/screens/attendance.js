@@ -30,6 +30,13 @@ function standingMarks(t) {
   return out;
 }
 
+// a short badge: "Late pick-up 16:15", "Early pick-up 12:30", "Collected by Sarla (Grandmother)"
+const changeBadge = (r) => {
+  if (!r) return '';
+  const first = String(r.contactName || '').split(' ')[0];
+  const text = r.kind === 'collector' ? `Collected by ${first || 'a person on the list'}${r.contactRelation ? ` (${r.contactRelation})` : ''}` : `${r.kind === 'late' ? 'Late' : 'Early'} pick-up ${r.time || ''}`.trim();
+  return ` <span class="badge warn" data-pickup-change>${esc(text)}</span>`;
+};
 const unsavedText = (n) =>(n ? `${n} unsaved mark${n === 1 ? '' : 's'}` : '');
 // the real app keeps a register it could not send on this phone (api.sync) and sends it when the connection is back
 const WAITING = 'Saved on this phone — waiting to send';
@@ -48,7 +55,7 @@ export async function render(ctx) {
   const earliest = api.mode === 'supabase' ? addDays(today, -SNAPSHOT_DAYS) : null;
   const tooOld = earliest !== null && date < earliest;
 
-  const [rows, working, leave, trips, alerts, pending, failed] = await Promise.all([
+  const [rows, working, leave, trips, alerts, pending, failed, changes] = await Promise.all([
     api.attendance.forDate(date, programId),
     api.calendar.isWorkingDay(date, programId),
     api.care.leave({ programId, from: date }).catch(() => []),
@@ -56,7 +63,9 @@ export async function render(ctx) {
     loadAlerts(api, programId),
     api.sync.pending().catch(() => []),
     api.sync.failed().catch(() => []),
+    api.care.changes({ programId, date }).catch(() => []), // the families' pick-up changes for this day (read beside the child)
   ]);
+  const changeFor = new Map(changes.filter((r) => r.status === 'active').map((r) => [r.studentId, r]));
   // marks of this day waiting on this phone, in queue order (a later one for the same child wins)
   const queued = new Map();
   for (const item of pending) if (item.date === date) for (const m of item.marks) queued.set(m.studentId, m.status);
@@ -127,7 +136,7 @@ export async function render(ctx) {
         const q = queued.get(r.studentId);
         const pick = q || r.status || (OPTS.some(([v]) => v === draft[r.studentId]) ? draft[r.studentId] : null) || (bus ? 'present' : null) || (lv ? 'leave' : null);
         const busNote = bus ? `<br><small${r.status === 'absent' || r.status === 'leave' ? ' class="badge bad"' : ''}><strong>Came by bus</strong> ${ftime(bus)}${r.status === 'absent' || r.status === 'leave' ? ' but marked away: check where the child is' : ''}</small>` : '';
-        return `<div class="att-row"><div><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(r.studentId))}</div><small>last 14 days: ${sc(sm, 'present')} present, ${sc(sm, 'absent')} absent</small>${busNote}${lv ? `<br><small><strong>Absence reported</strong>${lv.reason ? `: ${esc(lv.reason)}` : ''}${r.status ? '' : ' (pre-ticked; save to record)'}</small>` : ''}${q ? `<br>${badge(WAITING, 'warn')}` : ''}</div>
+        return `<div class="att-row"><div><div class="item-title">${esc(fullName(s))} ${healthBadge(alerts.map.get(r.studentId))}${changeBadge(changeFor.get(r.studentId))}</div><small>last 14 days: ${sc(sm, 'present')} present, ${sc(sm, 'absent')} absent</small>${busNote}${lv ? `<br><small><strong>Absence reported</strong>${lv.reason ? `: ${esc(lv.reason)}` : ''}${r.status ? '' : ' (pre-ticked; save to record)'}</small>` : ''}${q ? `<br>${badge(WAITING, 'warn')}` : ''}</div>
           <div class="att-opts" role="radiogroup" aria-label="Attendance for ${esc(fullName(s))}">${OPTS.map(([val, cls, label]) => `<label><input type="radio" name="st-${esc(r.studentId)}" value="${esc(val)}"${pick === val ? ' checked' : ''}><span class="${esc(cls)}">${esc(label)}</span></label>`).join('')}</div></div>`;
       }).join('')}
     </div>

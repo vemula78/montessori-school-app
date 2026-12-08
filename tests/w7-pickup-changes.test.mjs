@@ -260,3 +260,28 @@ test('privacy notice v6 covers pick-up changes (the four changes agree; 0017 ref
   assert.match(pol, /when 'teacher' then exists/);
   assert.ok(!/driver|accountant/.test(pol), 'no driver or accountant branch');
 });
+
+test('register badge: beside the right child and date only, escaped, never in a parent\'s view', async () => {
+  const api = await mkApi();
+  const att = await import('../src/ui/screens/attendance.js');
+  const r = await draw(api, TEACHER, att, { program: 'prog-primary-a', date: TODAY });
+  const badges = r.match(/data-pickup-change>[^<]*/g) || [];
+  assert.deepEqual(badges, ['data-pickup-change>Collected by Sarla (Grandmother)'], 'only Neel\'s change of today');
+  const rowOf = (h, name) => h.split('class="att-row"').slice(1).find(x => x.includes(name)) || '';
+  assert.match(rowOf(r, 'Neel'), /data-pickup-change/);
+  assert.ok(!r.includes('Late pick-up'), 'the 5-Oct change is not on 2-Oct');
+  const later = await draw(api, TEACHER, att, { program: 'prog-primary-a', date: '2026-10-05' });
+  assert.match(later, /Late pick-up 16:15/);
+  const other = await draw(api, TEACHER_PB, att, { program: 'prog-primary-b', date: TODAY });
+  assert.ok(!other.includes('data-pickup-change'), 'another programme\'s register');
+  // withdrawn changes show nothing; markup in the contact name is escaped
+  const db = api.getDb();
+  db.pickupContacts.find(c => c.id === db.pickupChanges.find(x => x.date === TODAY).contactId).name = `Fake ${EVIL}`;
+  const e = await draw(api, TEACHER, att, { program: 'prog-primary-a', date: TODAY });
+  assert.ok(!e.includes(EVIL));
+  db.pickupChanges.find(x => x.date === TODAY).status = 'withdrawn';
+  assert.ok(!(await draw(api, TEACHER, att, { program: 'prog-primary-a', date: TODAY })).includes('data-pickup-change'));
+  // a parent has no register: nothing of it renders
+  const p = await draw(api, G01, att, { program: 'prog-primary-a', date: TODAY }).catch(() => '');
+  assert.ok(!p.includes('data-pickup-change'));
+});
