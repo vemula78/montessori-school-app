@@ -465,10 +465,41 @@ shape; pgTAP compares them with 0017's). Indexes `pickups (date)` and `lesson_pl
 | parent `notices.markRead` | 314 ms | 179 ms |
 | teacher `diary.add` (unchanged slice) | 110 ms | 106 ms |
 
-The principal's snapshot is the largest: 17.7 MB, of which notice receipts (20,651, every family's read state of every
-notice) and the latest progress per child and presentation (14,882) are most; it is under its target locally, but over a
-phone connection the payload, not the database, will dominate. A window on either would change what the principal's
-Notices and Progress screens show, so it is left for an owner decision.
+The principal's snapshot was the largest: 17.7 MB, of which notice receipts (20,651, every family's read state of every
+notice) and the latest progress per child and presentation (14,882) were most; under its target locally, but over a
+phone connection the payload, not the database, dominates. Phase 9 (below) fetches those on first use instead.
+
+#### Phase 9 (migration 0019): a smaller sign-in snapshot for the principal and the accountant
+
+For the principal and the accountant only, `my_snapshot()` (wrapping 0018's, now `app.my_snapshot_0017`) sends
+`progressEvents`, `observations`, `photos`, `lessonPlans` and `noticeReceipts` as `[]` and names them in `deferred`, and
+sends `diaryEntries`, `attendance` and `pickups` from 7 days back and `staffAttendance` from the 1st of the previous month
+(IST business date), naming the first date in `windows`. `public.my_collection(name, from?, to?)` (SECURITY INVOKER,
+`authenticated` only) returns one of those collections exactly as 0018's snapshot built it for the caller — same filters,
+order and shape, RLS deciding — optionally limited to a date range for the dated four; pgTAP holds it equal to
+`app.my_snapshot_0017()` for every role and name, and every other role's snapshot equal to it byte for byte. What any
+role may read is unchanged. The real-app api (`src/api/remote.js` `ensure`, passed to `createSurface` as `need`) fetches
+a deferred collection whole, or the missing dates of a windowed one, before a read computes with it; what it fetched
+belongs to that one snapshot, so a refresh (after a write, a realtime nudge, tab focus) or a sign-out drops it and the next
+read fetches again. The demo has everything (`need` is a no-op). The only home figure that read a deferred collection —
+the principal's "notices awaiting acknowledgement" — comes from `summary.noticeAck` in the snapshot (`api.notices.awaitingAck()`);
+the retention page's photo count from `api.photos.stored()`. `npm run perf -- --breakdown` prints each role's bytes per
+collection and the first `my_collection` call per name. Measured on 08-Dec-2026 (same machine, same year):
+
+| my_snapshot() as | before: bytes / gzip | after: bytes / gzip | before: db / http ms | after: db / http ms |
+|---|---:|---:|---:|---:|
+| principal | 17.7 MB / 780 KB | 3.4 MB / 156 KB | 910 / 956 | 831 / 847 |
+| accountant | 4.1 MB / 176 KB | 0.97 MB / 53 KB | 233 / 253 | 268 / 233 |
+| teacher (unchanged) | 3.0 MB / 153 KB | same | 199 / 232 | 193 / 220 |
+| parent, 2 children (unchanged) | 0.31 MB / 23 KB | same | 166 / 171 | 152 / 164 |
+| driver (unchanged) | 0.09 MB / 7 KB | same | 43 / 42 | 40 / 40 |
+
+The database time barely moves: 0019 wraps 0018's snapshot, which still builds every collection; the gain is the
+payload. First `my_collection` call as the principal (http ms / db ms / bytes / gzip): progressEvents 81 / 53 / 3.8 MB /
+228 KB; noticeReceipts 62 / 52 / 2.8 MB / 96 KB; observations 24 / 15 / 1.8 MB / 110 KB; lessonPlans 18 / 11 / 1.4 MB /
+55 KB; diaryEntries whole 48 / 30 / 3.1 MB / 80 KB (a single day is a few KB); attendance whole 17 / 12 / 0.9 MB; pickups
+whole 14 / 9 / 0.8 MB; staffAttendance whole 17 / 11 / 1.0 MB; photos (none in the perf year) 3 ms. The accountant's
+noticeReceipts 62 / 49 ms, staffAttendance (date and status only) 10 / 7 ms, 0.43 MB.
 
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.
