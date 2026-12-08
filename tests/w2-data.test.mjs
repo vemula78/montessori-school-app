@@ -63,7 +63,7 @@ test('rubrics: the school\'s four forms, word for word (40 / 52 / 58 / 58 items)
 });
 
 test('schema v5: migrate v4 → v5 adds the v5 collections (evaluations, signatures, notice files, …) empty and the school settings null; nothing else changes', () => {
-  assert.equal(SCHEMA_VERSION, 10);
+  assert.equal(SCHEMA_VERSION, 11);
   for (const c of V5_COLLECTIONS) assert.ok(COLLECTIONS.includes(c));
   const v4 = seed();
   for (const c of V5_COLLECTIONS) delete v4[c];
@@ -643,8 +643,8 @@ test('#88 PTM slots: published by the programme\'s teacher; one slot per child a
 test('#94 privacy notice v3: the four version changes agree; the text covers wave 2, the providers and the sign-in log; the contact is the principal\'s setting, never invented', async () => {
   const Priv = await import('../src/ui/privacy.js');
   const { CONSENT_VERSION } = await import('../src/domain/commands.js');
-  assert.equal(Priv.PRIVACY_VERSION, 'v5', 'v4 (batch 2, 0013) and v5 (Phase 5, 0015) followed; tests/w3-data and tests/w5-incidents');
-  assert.equal(CONSENT_VERSION, 'v5');
+  assert.equal(Priv.PRIVACY_VERSION, 'v6', 'v4 (batch 2, 0013), v5 (Phase 5, 0015) and v6 (Phase 7A, 0017) followed');
+  assert.equal(CONSENT_VERSION, 'v6');
   const mig = readFileSync(new URL('../supabase/migrations/0011_wave2.sql', import.meta.url), 'utf8');
   assert.match(mig, /function app\.consent_version\(\)[^$]*\$\$ select 'v3'::text \$\$/);
   assert.match(mig, /select app\.refresh_photo_consent\(array\(select id from public\.students\)\);/, 'every photo-consent flag recomputed');

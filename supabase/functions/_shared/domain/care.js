@@ -8,6 +8,7 @@ import { isISODate, compareISO, diffDays, addDays, formatDate, isHHMM } from './
 import { mustGet } from './people.js';
 import { appendAudit } from './audit.js';
 import { normalisePhone } from './import-people.js';
+import { isWorkingDay } from './calendar.js';
 
 export const LEAVE_MAX_DAYS = 31;
 export const LEAVE_REASON_MAX = 200;
@@ -146,4 +147,66 @@ export function recordPickup(db, { studentId, date, collectedBy, note, time } = 
   if (prev) appendAudit(db, ctx, { entity: 'pickup', entityId: id, action: 'correct', summary: `pick-up record corrected for ${studentId} (was ${history.at(-1).kind}, now ${row.kind})` });
   if (row.kind === 'other') appendAudit(db, ctx, { entity: 'pickup', entityId: id, action: 'otherPerson', summary: `${studentId} collected by someone not on the list (note recorded)` });
   return prev || p;
+}
+
+// ---------------------------------------------------------------- pick-up changes for one day (schema v11)
+// A parent tells the teacher, for one child and one school day (today or later): a late pick-up (expected time), an early
+// pick-up (time), or that someone else collects: always one of the child's active pick-up contacts (the family's list; a
+// new person goes through the office, never this form). One active change per child and day; the family may withdraw it
+// before the day. The child's teachers and the principal read it and mark it Seen; the driver never (not a bus matter).
+// Recording who actually collected the child stays recordPickup. Audit rows carry ids and the kind, never the note.
+
+export const PICKUP_CHANGE_KINDS = ['late', 'early', 'collector'];
+export const PICKUP_CHANGE_AHEAD_DAYS = 60;
+export const PICKUP_CHANGE_NOTE_MAX = 200;
+export const PICKUP_CHANGE_LABEL = { late: 'Late pick-up', early: 'Early pick-up', collector: 'Someone else collects' };
+
+/** The active change for this child and date, or null. */
+export const pickupChangeOn = (db, studentId, date) => (db.pickupChanges || []).find(r => r.studentId === studentId && r.date === date && r.status === 'active') || null;
+
+/** requestPickupChange(db, {studentId, date, kind, time?, contactId?, note?}, ctx, guardianId) → the change. */
+export function requestPickupChange(db, { studentId, date, kind, time, contactId, note } = {}, ctx, guardianId) {
+  const s = activeChild(db, studentId);
+  if (!isISODate(date)) fail('VALIDATION', 'Choose the day');
+  if (compareISO(date, ctx.today) < 0) fail('VALIDATION', 'A pick-up change can be sent for today or a later school day');
+  if (diffDays(ctx.today, date) > PICKUP_CHANGE_AHEAD_DAYS) fail('VALIDATION', `A pick-up change can be sent at most ${PICKUP_CHANGE_AHEAD_DAYS} days ahead`);
+  if (!isWorkingDay(db, date, s.programId)) fail('VALIDATION', `${formatDate(date)} is not a school day`);
+  if (!PICKUP_CHANGE_KINDS.includes(kind)) fail('VALIDATION', 'Choose late pick-up, early pick-up or someone else collects');
+  const t = time === undefined || time === null || time === '' ? null : String(time);
+  if (t !== null && !isHHMM(t)) fail('VALIDATION', 'Time must be HH:MM');
+  if (kind !== 'collector' && t === null) fail('VALIDATION', kind === 'late' ? 'Enter the time you expect to collect the child' : 'Enter the time you will collect the child');
+  let contact = null;
+  if (contactId !== undefined && contactId !== null && contactId !== '') {
+    contact = (db.pickupContacts || []).find(c => c.id === contactId && c.studentId === studentId && c.status === 'active');
+    if (!contact) fail('VALIDATION', "Choose someone on the child's pick-up list; for anyone new, contact the school office");
+  }
+  if (kind === 'collector' && !contact) fail('VALIDATION', "Choose who collects from the child's pick-up list; for anyone new, contact the school office");
+  const text = String(note ?? '').trim().replace(/\s+/g, ' ');
+  if (text.length > PICKUP_CHANGE_NOTE_MAX) fail('VALIDATION', `The note must be at most ${PICKUP_CHANGE_NOTE_MAX} characters`);
+  if (pickupChangeOn(db, studentId, date)) fail('VALIDATION', `A pick-up change for ${formatDate(date)} is already sent; withdraw it first to change it`);
+  const r = { id: newId('pkx'), studentId, guardianId, date, kind, time: t, contactId: contact ? contact.id : null, note: text, status: 'active',
+    createdAt: ctx.now, seenBy: null, seenAt: null, withdrawnAt: null };
+  db.pickupChanges.push(r);
+  appendAudit(db, ctx, { entity: 'pickupChange', entityId: r.id, action: 'request', summary: `pick-up change (${kind}) for ${studentId} on ${date}` });
+  return r;
+}
+
+/** The family withdraws a change before its day (on the day: phone or message the teacher). */
+export function withdrawPickupChange(db, id, ctx) {
+  const r = mustGet(db, 'pickupChanges', id, 'Pick-up change');
+  if (r.status !== 'active') fail('VALIDATION', 'This pick-up change was already withdrawn');
+  if (compareISO(r.date, ctx.today) <= 0) fail('VALIDATION', 'On the day itself, phone or message the teacher instead');
+  Object.assign(r, { status: 'withdrawn', withdrawnAt: ctx.now });
+  appendAudit(db, ctx, { entity: 'pickupChange', entityId: r.id, action: 'withdraw', summary: `pick-up change for ${r.studentId} on ${r.date} withdrawn` });
+  return r;
+}
+
+export function markPickupChangeSeen(db, id, ctx) {
+  const r = mustGet(db, 'pickupChanges', id, 'Pick-up change');
+  if (r.status !== 'active') fail('VALIDATION', 'This pick-up change was withdrawn');
+  if (!r.seenAt) {
+    Object.assign(r, { seenBy: ctx.actor.id, seenAt: ctx.now });
+    appendAudit(db, ctx, { entity: 'pickupChange', entityId: r.id, action: 'seen', summary: `pick-up change for ${r.studentId} on ${r.date} seen` });
+  }
+  return r;
 }

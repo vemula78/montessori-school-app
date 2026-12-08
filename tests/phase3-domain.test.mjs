@@ -469,7 +469,7 @@ test('registry: the new commands run in both modes (server-only ones are marked)
   for (const n of ['photos.viewUrl', 'photos.uploadTarget', 'photos.markRejected', 'photos.consentSweep', 'retention.preview', 'retention.purge']) assert.ok(COMMANDS[n].serverOnly, `${n} server only`);
   for (const n of ['photos.viewUrl', 'photos.uploadTarget', 'retention.preview']) assert.ok(COMMANDS[n].readOnly, `${n} is never stored`);
   for (const [n, c] of Object.entries(COMMANDS)) if (/^(curriculum|observations|photos|progress|reports)\./.test(n)) assert.equal(c.slice, 'learning', n);
-  assert.deepEqual(SLICES.learning.writes, ['presentations', 'observations', 'photos', 'progressEvents', 'reports']);
+  assert.deepEqual(SLICES.learning.writes, ['presentations', 'observations', 'photos', 'progressEvents', 'reports', 'lessonPlans'], 'lessonPlans: the weekly planner (schema v11)');
   assert.deepEqual([...SLICES.retention.writes].sort(), [...PURGEABLE].sort());
   for (const c of ['invoices', 'payments', 'refunds', 'credits', 'students', 'guardians', 'consents', 'auditLog']) assert.ok(!PURGEABLE.includes(c), `${c} is never purged`);
   const { db, t, o } = withObservation();
@@ -642,7 +642,7 @@ test('audit R5: the whole file is walked — progressive and restart-marker JPEG
 });
 
 test('CONSENT_VERSION is v5 everywhere: the UI notice and the latest migration defining app.consent_version()', async () => {
-  assert.equal(CONSENT_VERSION, 'v5');
+  assert.equal(CONSENT_VERSION, 'v6');
   const { PRIVACY_VERSION } = await import('../src/ui/privacy.js');
   assert.equal(PRIVACY_VERSION, CONSENT_VERSION);
   const dir = new URL('../supabase/migrations/', import.meta.url);

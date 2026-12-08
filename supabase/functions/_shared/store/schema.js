@@ -2,7 +2,7 @@
 // Conventions: ids are prefixed strings; money is integer paise; dates are 'YYYY-MM-DD';
 // timestamps are ISO-8601 UTC strings ('2026-10-02T07:42:00.000Z').
 
-export const SCHEMA_VERSION = 10; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
+export const SCHEMA_VERSION = 11; // v2 (Phase 3): learning collections, consents in the document, students.leftOn, school.retention
 // v3 (administration): dataRequests (the data-rights desk), school.announcement
 // v4 (care): leaveRequests, pickupContacts, pickups
 // v6 (staff leave): leaveTypes, staffLeaveRequests, leaveAdjustments
@@ -10,6 +10,7 @@ export const SCHEMA_VERSION = 10; // v2 (Phase 3): learning collections, consent
 // v8 (Phase 4): enquiries (admissions), inventoryItems, inventoryMovements; programs.capacity, diaryEntries.receivedAt/receivedBy (no new list)
 // v9 (Phase 5): incidents, slips, slipReplies, menuWeeks, staffAttendance, coverAssignments
 // v10 (Phase 6B): noticeStaffReceipts (staff circulars), contactRequests; notices.sendAt/sentAt/cancelledAt (scheduled), guardians.altPhone/address
+// v11 (Phase 7A): pickupChanges (a family's pick-up change for one day), lessonPlans (the weekly lesson planner)
 // v5 (wave 2): evaluations (annual Progress Report), signatures, noticeFiles; students.level/levelAy, healthAlerts; school
 //     settings (reportFooter, directorName, privacyContact, officeHours, upi)
 
@@ -194,6 +195,12 @@ export const SCHEMA_VERSION = 10; // v2 (Phase 3): learning collections, consent
  * @typedef {{id:string, guardianId:string, changes:{phone?:string, altPhone?:string, address?:string}, status:'open'|'approved'|'declined',
  *   filedAt:string, decidedAt:string|null, decidedBy:string|null, reason:string|null}} ContactRequest
  *   A parent's request to change their own contact details (v10); one open per guardian.
+ * @typedef {{id:string, studentId:string, guardianId:string, date:string, kind:'late'|'early'|'collector', time:string|null, contactId:string|null,
+ *   note:string, status:'active'|'withdrawn', createdAt:string, seenBy:string|null, seenAt:string|null, withdrawnAt:string|null}} PickupChange
+ *   A family's pick-up change for one school day (v11); contactId is one of the child's pickupContacts.
+ * @typedef {{id:string, week:string, programId:string, studentId:string, presentationId:string, day:string|null, status:'planned'|'given',
+ *   carriedFrom:string|null, addedBy:string, addedAt:string, givenAt:string|null, givenBy:string|null, progressEventId:string|null}} LessonPlan
+ *   One planned lesson (v11), id `pln-<week>-<studentId>-<presentationId>`; staff only.
  * @typedef {{id:string, date:string, programId:string, absentStaffId:string|null, coverStaffId:string, note:string, status:'active'|'cancelled', by:string, at:string}} CoverAssignment
  *   Who covers a programme on a day (v9), id `cov-<date>-<programId>`.
  * @typedef {{id:string, ts:string, actorRole:string, actorId:string, entity:string, entityId:string, action:string, summary:string}} AuditRow
@@ -225,6 +232,7 @@ export const COLLECTIONS = [
   'enquiries', 'inventoryItems', 'inventoryMovements',
   'incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments',
   'noticeStaffReceipts', 'contactRequests',
+  'pickupChanges', 'lessonPlans',
 ];
 /** Collections added by schema v5 (migrate() gives an older document empty lists). */
 export const V5_COLLECTIONS = ['evaluations', 'signatures', 'noticeFiles', 'paymentClaims', 'ptmSlots'];
@@ -238,6 +246,8 @@ export const V8_COLLECTIONS = ['enquiries', 'inventoryItems', 'inventoryMovement
 export const V9_COLLECTIONS = ['incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments'];
 /** Collections added by schema v10 (staff circular receipts, parents' contact-detail requests). */
 export const V10_COLLECTIONS = ['noticeStaffReceipts', 'contactRequests'];
+/** Collections added by schema v11 (pick-up changes, the weekly lesson planner). */
+export const V11_COLLECTIONS = ['pickupChanges', 'lessonPlans'];
 /** School settings added by schema v5 (null until the principal sets them). */
 export const V5_SCHOOL_KEYS = ['reportFooter', 'directorName', 'privacyContact', 'officeHours', 'upi'];
 
