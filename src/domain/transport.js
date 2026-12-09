@@ -262,6 +262,84 @@ export function recordPositions(db, tripId, fixes, ctx = null) {
   return { trip, newEvents, accepted, rejected };
 }
 
+// ---------------------------------------------------------------- bus GPS from the school's tracking server (Phase 10)
+// The school's buses carry a GPS device that reports to a tracking server. cron-daily (step `gps`, job cron-gps every
+// minute) reads each tracked bus's latest positions server-side and feeds them into the running trip here, through the
+// same recordPositions rules as a phone's backlog: the "not newer than the last fix" rule merges them with the driver's
+// phone, and stop events are derived exactly as for a phone fix. The login for each bus is a function secret, never data.
+
+/** A device position older than this when it is read is a device that stopped reporting: dropped and counted. */
+export const GPS_FRESH_MS = 5 * 60000;
+/** Short codes only, never a server's message. */
+export const GPS_ERRORS = ['no_login', 'auth', 'unreachable', 'bad_response', 'stale'];
+export const GPS_ERROR_TEXT = {
+  no_login: 'Bus GPS login not set',
+  auth: 'Bus GPS login refused',
+  unreachable: 'Bus GPS server unreachable',
+  bad_response: 'Bus GPS server answer not understood',
+  stale: 'Bus GPS has no recent position',
+};
+
+/** Would recordPosition take this fix's shape and time (not counting the merge with fixes already recorded)? */
+function gpsFixUsable(trip, f, nowMs) {
+  if (!f || typeof f !== 'object') return false;
+  const { lat, lng, accuracy } = f;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return false;
+  if (!Number.isFinite(accuracy) || accuracy < 0) return false;
+  const ms = tsToMs(f.ts);
+  return ms !== null && ms <= nowMs + MAX_FUTURE_MS && ms >= tsToMs(trip.startedAt);
+}
+
+/**
+ * Positions read from the bus's GPS device for one active, real (not simulated) trip on a route with `gps`.
+ * status: null when the tracking server answered (fixes = its positions, oldest first), else one of GPS_ERRORS (no
+ * fixes). Fixes older than GPS_FRESH_MS at ctx.now are dropped and counted (`stale`); the rest go through
+ * recordPositions. Stamps trip.gps = {lastAt, checkedAt, error}: lastAt is the newest usable fresh position the device
+ * reported (also when the phone's fixes were newer and it was merged away, so a working device never looks silent),
+ * error the status, or 'stale' when the server answered but the device has no position from the last 5 minutes.
+ */
+export function recordGpsPositions(db, tripId, fixes, status, ctx) {
+  const trip = mustGet(db, 'trips', tripId, 'Trip');
+  if (trip.status !== 'active') fail('VALIDATION', 'Trip has ended');
+  if (trip.simulated) fail('VALIDATION', 'A simulated trip takes no bus GPS positions');
+  const route = mustGet(db, 'routes', trip.routeId, 'Route');
+  if (!route.gps) fail('VALIDATION', 'This route has no bus GPS');
+  if (status !== null && !GPS_ERRORS.includes(status)) fail('VALIDATION', 'Unknown bus GPS status');
+  if (!Array.isArray(fixes) || fixes.length > MAX_BATCH) fail('VALIDATION', `Send 0 to ${MAX_BATCH} positions at a time`);
+  if (status !== null && fixes.length) fail('VALIDATION', 'A bus GPS error carries no positions');
+  const nowMs = tsToMs(ctx.now);
+  const fresh = [];
+  let stale = 0;
+  for (const f of fixes) {
+    const ms = tsToMs(f?.ts);
+    if (ms !== null && nowMs - ms > GPS_FRESH_MS) stale += 1; else fresh.push(f);
+  }
+  const r = fresh.length ? recordPositions(db, tripId, fresh, ctx) : { newEvents: [], accepted: 0, rejected: [] };
+  let lastAt = trip.gps?.lastAt ?? null;
+  for (const f of fresh) {
+    if (!gpsFixUsable(trip, f, nowMs)) continue;
+    const ts = new Date(tsToMs(f.ts)).toISOString();
+    if (!lastAt || tsToMs(ts) > tsToMs(lastAt)) lastAt = ts;
+  }
+  const silent = !lastAt || nowMs - tsToMs(lastAt) > GPS_FRESH_MS;
+  trip.gps = { lastAt, checkedAt: ctx.now, error: status ?? (silent ? 'stale' : null) };
+  return { trip, newEvents: r.newEvents, accepted: r.accepted, rejected: r.rejected.length, stale, gps: { ...trip.gps } };
+}
+
+/**
+ * What the principal and the driver see about the bus GPS of a running trip, or null (the route has no bus GPS, or the
+ * trip is simulated or over). attention: an error, or no device position for 5 minutes (counted from the trip's start
+ * until the first one).
+ */
+export function gpsLine(route, trip, nowIso) {
+  if (!route || !route.gps || !trip || trip.status !== 'active' || trip.simulated) return null;
+  const g = trip.gps || null;
+  const silent = tsToMs(nowIso) - tsToMs(g && g.lastAt ? g.lastAt : trip.startedAt) > GPS_FRESH_MS;
+  if (g && g.error) return { ok: false, attention: true, text: GPS_ERROR_TEXT[g.error] || GPS_ERROR_TEXT.bad_response };
+  if (g && g.lastAt) return { ok: !silent, attention: silent, text: silent ? GPS_ERROR_TEXT.stale : `Bus GPS: last position ${formatTime(g.lastAt)}` };
+  return { ok: false, attention: silent, text: silent ? GPS_ERROR_TEXT.stale : 'Bus GPS: waiting for the first position' };
+}
+
 /** type 'corrected' undoes the child's latest standing mark (a wrong tap); the parent is told it was a mistake. */
 /**
  * receivedBy (a 'dropped' mark only, optional): who took the child at the stop — {kind:'contact', id} (someone on the
@@ -376,6 +454,7 @@ export function parentView(db, studentId, nowIso, today) {
   const tripOut = { ...trip, positions: trip.positions.slice(-50), childEvents: trip.childEvents.filter(e => e.studentId === studentId),
     stopEvents: trip.stopEvents.filter(e => e.stopId === s.stopId) };
   delete tripOut.tracker;
+  delete tripOut.gps; // the bus GPS status is for the school's staff
   return { route, stop, trip: tripOut, lastFix, fixAgeSeconds, stale, etaMinutes: eta, events };
 }
 

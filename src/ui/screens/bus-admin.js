@@ -32,9 +32,13 @@ export async function render(ctx) {
       // a running trip: the children not marked Boarded/Dropped or Absent yet
       let unmarked = [];
       if (t) { try { unmarked = (await api.transport.checklist(t)).unmarked; } catch { unmarked = []; } }
+      // Phase 10: the bus's own GPS device, read from the school's tracking server (routes with bus GPS only)
+      let gps = null;
+      if (t) { try { gps = await api.transport.gpsLine(t); } catch { gps = null; } }
       cards.push(`<div class="card stack"><div class="row between"><h3 style="margin:0">${esc(r.name)}</h3>${t ? badge(t.simulated ? 'Active (simulated)' : 'Active', 'ok') : badge('Idle', 'mute')}</div>
         <small>Bus ${esc(r.busNo)} &middot; driver ${esc(fullName(staff.get(r.driverId)))} &middot; ${r.stops.length} stops &middot; ${kids} children</small>
         ${t ? `<div>${t.direction === 'pickup' ? 'Morning pickup' : 'Afternoon drop'} since ${ftime(t.startedAt)} &middot; last position ${age == null ? DASH : ago(age)}</div>
+          ${gps ? `<div>${gps.ok ? esc(gps.text) : `<span class="err">${esc(gps.text)}</span>`}</div>` : ''}
           <div>${unmarked.length ? `<strong>Not marked yet:</strong> ${esc(unmarked.map((u) => u.name).join(', '))}` : 'Every child is marked.'}</div>` : ''}
         <ol style="margin:0;padding-left:20px;font-size:.88rem">${[...r.stops].sort((a, b) => a.seq - b.seq).map((s) => `<li>${esc(s.name)} <small>${esc(s.scheduledPickup)} / ${esc(s.scheduledDrop)}</small></li>`).join('')}</ol></div>`);
     }

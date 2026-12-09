@@ -221,9 +221,33 @@ function openRoute(db, routeId) {
   return r;
 }
 
-/** saveRoute({id?, name, busNo, driverId, attendantId?, transportFeePaise}) — add a route (no stops yet), or edit one. */
+/** The bus GPS name: it names the function secrets GPS_<KEY>_USER and GPS_<KEY>_PASSWORD (Phase 10). */
+export const GPS_KEY_RE = /^[A-Z0-9_]{1,20}$/;
+export const GPS_DEVICE_REF_MAX = 64;
+const gpsKeyTaken = (db, key, routeId) => db.routes.some(x => x.id !== routeId && isOpen(x) && x.gps && x.gps.key === key);
+
+/**
+ * gps: null (no bus GPS) or {key, deviceRef?}: key names the bus's login on the tracking server, kept as function
+ * secrets (never in the app); deviceRef is the bus's id or name on that server when one login sees several buses.
+ * Two open routes never share a key.
+ */
+function cleanGps(db, v, routeId) {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) fail('VALIDATION', 'Bus GPS must be {key, deviceRef} or nothing');
+  for (const k of Object.keys(v)) if (!['key', 'deviceRef'].includes(k)) fail('VALIDATION', `Unknown field: gps.${k}`);
+  const key = typeof v.key === 'string' ? v.key.trim() : '';
+  if (!GPS_KEY_RE.test(key)) fail('VALIDATION', 'The bus GPS name must be 1 to 20 capital letters, digits or _ (for example BUS1)');
+  if (v.deviceRef !== undefined && v.deviceRef !== null && typeof v.deviceRef !== 'string') fail('VALIDATION', 'The device on the GPS server must be text');
+  const deviceRef = String(v.deviceRef ?? '').trim();
+  if (deviceRef.length > GPS_DEVICE_REF_MAX) fail('VALIDATION', `The device on the GPS server is longer than ${GPS_DEVICE_REF_MAX} characters`);
+  if (/[\u0000-\u001f\u007f]/.test(deviceRef)) fail('VALIDATION', 'The device on the GPS server has a control character');
+  if (gpsKeyTaken(db, key, routeId)) fail('VALIDATION', `Another open route already uses the bus GPS name ${key}`);
+  return { key, deviceRef: deviceRef || null };
+}
+
+/** saveRoute({id?, name, busNo, driverId, attendantId?, transportFeePaise, gps?}) — add a route (no stops yet), or edit one. */
 export function saveRoute(db, input, ctx) {
-  only(input, ['id', 'name', 'busNo', 'driverId', 'attendantId', 'transportFeePaise']);
+  only(input, ['id', 'name', 'busNo', 'driverId', 'attendantId', 'transportFeePaise', 'gps']);
   const r = input.id ? openRoute(db, input.id) : null;
   const has = k => k in input || !r;
   const name = has('name') ? str(input.name, 'The route name', 60, true) : r.name;
@@ -235,15 +259,18 @@ export function saveRoute(db, input, ctx) {
   const fee = has('transportFeePaise') ? input.transportFeePaise : r.transportFeePaise;
   if (!Number.isSafeInteger(fee) || fee < 0) fail('VALIDATION', 'The transport fee must be a whole number of paise, zero or more');
   if (r && runningTrip(db, r.id) && (driverId !== r.driverId || attendantId !== (r.attendantId ?? null))) fail('VALIDATION', 'A trip is running on this route; change the driver or attendant after it ends');
+  const gps = has('gps') ? cleanGps(db, input.gps, r?.id) : (r.gps ?? null);
   const changes = [];
   let doc = r;
   if (!doc) {
-    doc = { id: newId('route'), name, busNo, driverId, attendantId, transportFeePaise: fee, stops: [], path: null };
+    doc = { id: newId('route'), name, busNo, driverId, attendantId, transportFeePaise: fee, stops: [], path: null, ...(gps ? { gps } : {}) };
     db.routes.push(doc);
   } else {
     const next = { name, busNo, driverId, attendantId, transportFeePaise: fee };
     for (const [k, v] of Object.entries(next)) if ((doc[k] ?? null) !== v) changes.push(k === 'driverId' || k === 'attendantId' ? `${k} ${doc[k] || '-'} → ${v || '-'}` : k);
     Object.assign(doc, next);
+    // a route without bus GPS has no gps field (routes saved before Phase 10 stay as they were)
+    if (JSON.stringify(doc.gps ?? null) !== JSON.stringify(gps)) { changes.push('gps'); if (gps) doc.gps = gps; else delete doc.gps; }
   }
   appendAudit(db, ctx, { entity: 'route', entityId: doc.id, action: r ? 'update' : 'add', summary: r ? changes.join('; ') || 'no change' : `route added (driver ${driverId})` });
   return { ...doc };
@@ -261,6 +288,7 @@ export function setRouteActive(db, { routeId, active } = {}, ctx) {
     r.active = false;
   } else {
     openDriver(db, r.driverId, 'Driver');
+    if (r.gps && gpsKeyTaken(db, r.gps.key, r.id)) fail('VALIDATION', `Another open route now uses the bus GPS name ${r.gps.key}; change one of them first`);
     delete r.active;
   }
   appendAudit(db, ctx, { entity: 'route', entityId: r.id, action: active ? 'reopen' : 'close', summary: active ? 'reopened' : 'closed' });

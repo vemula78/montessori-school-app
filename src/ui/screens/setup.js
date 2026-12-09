@@ -119,7 +119,7 @@ async function routes(ctx, host) {
   host.innerHTML = `<div class="row between"><span class="muted">${esc(rts.filter(open).length)} open routes</span><button class="btn primary" data-act="route-edit">Add a route</button></div>
     ${banner('info', 'A stop must be pinned within about 60 m for “arrived” to work. The surest way: the driver stands at each stop on a first run and taps <strong>Set this stop’s position here</strong> on the trip screen (needs a GPS reading of 25 m or better). Stops cannot be changed while a trip is running.')}
     ${rts.length ? rts.map((r) => `<div class="card stack"><div class="row between"><div><h3 style="margin:0">${esc(r.name)}</h3>
-        <small>Bus ${esc(r.busNo)} · driver ${esc(name.get(r.driverId) || DASH)}${r.attendantId ? ` · attendant ${esc(name.get(r.attendantId) || DASH)}` : ''} · transport fee ${esc(formatPaise(r.transportFeePaise))} per instalment</small></div>
+        <small>Bus ${esc(r.busNo)} · driver ${esc(name.get(r.driverId) || DASH)}${r.attendantId ? ` · attendant ${esc(name.get(r.attendantId) || DASH)}` : ''} · transport fee ${esc(formatPaise(r.transportFeePaise))} per instalment${r.gps ? ` · bus GPS ${esc(r.gps.key)}${r.gps.deviceRef ? ` (device ${esc(r.gps.deviceRef)})` : ''}` : ''}</small></div>
         <div class="row" style="gap:6px">${statusBadge(r)}${open(r) ? `<button class="btn sm" data-act="route-edit" data-id="${esc(r.id)}">Edit route</button><button class="btn sm" data-act="stop-edit" data-route="${esc(r.id)}">Add a stop</button><button class="btn sm" data-act="route-off" data-id="${esc(r.id)}" data-name="${esc(r.name)}">Close</button>`
           : `<button class="btn sm" data-act="route-on" data-id="${esc(r.id)}">Reopen</button>`}</div></div>
       ${r.stops.length ? `<div class="tablewrap"><table><thead><tr><th class="r">#</th><th>Stop</th><th>Pick-up</th><th>Drop</th><th>Position</th><th class="r">Children</th><th></th></tr></thead><tbody>
@@ -138,12 +138,17 @@ handlers['route-edit'] = async (ctx, { id }) => {
       ${field('Bus number', input('busNo', r?.busNo, 'maxlength="20" required'))}
       ${field('Driver', `<select name="driverId" required>${options(drivers, r?.driverId, { blank: 'Choose a driver...' })}</select>`, 'Drivers are added on the Staff tab (role Driver).')}
       ${field('Attendant (optional)', `<select name="attendantId">${options(drivers, r?.attendantId, { blank: 'No attendant' })}</select>`, 'Must also be on the staff as a driver to see the route.')}
-      ${field('Transport fee per instalment (₹)', input('fee', r ? (r.transportFeePaise / 100).toFixed(2) : '', 'inputmode="decimal" required'), 'Charged on each fee instalment generated from now on.')}`,
+      ${field('Transport fee per instalment (₹)', input('fee', r ? (r.transportFeePaise / 100).toFixed(2) : '', 'inputmode="decimal" required'), 'Charged on each fee instalment generated from now on.')}
+      <fieldset class="stack" style="border:0;padding:0;margin:0"><legend class="lbl">Bus GPS (optional)</legend>
+      ${field('Bus GPS name', input('gpsKey', r?.gps?.key, 'maxlength="20" autocapitalize="characters" pattern="[A-Za-z0-9_]{1,20}"'), 'For example BUS1. Leave empty if this bus’s GPS device is not read by the app. The login itself is entered by the school as a function secret (see docs/GO-LIVE.md), never in the app.')}
+      ${field('Device on the GPS server (optional)', input('gpsDevice', r?.gps?.deviceRef, 'maxlength="64"'), 'Only when one login sees several buses: the bus’s id or name on that server.')}</fieldset>`,
     submitLabel: r ? 'Save' : 'Add',
     onSubmit: async (v) => {
       const fee = rupeesToPaise(v.fee);
       if (fee === null || fee < 0) throw new Error('Enter the transport fee in rupees, for example 4,500.');
-      await ctx.api.setup.saveRoute({ ...(r ? { id: r.id } : {}), name: v.name, busNo: v.busNo, driverId: v.driverId, attendantId: v.attendantId || null, transportFeePaise: fee });
+      const gpsKey = String(v.gpsKey || '').trim().toUpperCase();
+      const gps = gpsKey ? { key: gpsKey, deviceRef: String(v.gpsDevice || '').trim() || null } : null;
+      await ctx.api.setup.saveRoute({ ...(r ? { id: r.id } : {}), name: v.name, busNo: v.busNo, driverId: v.driverId, attendantId: v.attendantId || null, transportFeePaise: fee, gps });
     },
   });
   if (ok) { toast(r ? 'Saved' : 'Route added; now add its stops'); ctx.rerender(); }

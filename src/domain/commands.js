@@ -17,7 +17,8 @@
 //   allowUnlinked            true → may run for a signed-in user without an app_users link
 //   demoOnly                 true → the demo runs it; the server refuses it (e.g. the mock payment: no money moves)
 //   functionOnly             'admin-accounts' → only that Edge Function runs it (it pairs the change with the auth server:
-//                            ban, email, session kill); POST /command refuses it
+//                            ban, email, session kill); 'cron-daily' → only the scheduled job (bus GPS positions);
+//                            POST /command refuses it
 //   beforeConsent            true → a parent may run it before giving app_account consent (consent itself, data access);
 //                            every other parent command only sees children with current app_account consent
 //   storedResult(result)     what the server keeps for a replay of this request id (default: the result itself)
@@ -223,6 +224,7 @@ export function tripOut(db, t, p) {
   const c = { ...t };
   delete c.tracker;
   if (p && (p.role === 'parent' || p.role === 'teacher')) {
+    delete c.gps; // the bus GPS status (Phase 10) is for the principal and the driver
     const kids = db.students.filter(s => p.studentIds.includes(s.id) && s.routeId === t.routeId);
     const stopIds = new Set(kids.map(s => s.stopId));
     const kidIds = new Set(kids.map(s => s.id));
@@ -520,6 +522,19 @@ export const COMMANDS = {
       T.endTrip(db, tripId, ctx, { auto: true });
       t.autoEnded = reason;
       return { ended: true, reason, unmarked };
+    },
+  },
+  /**
+   * Phase 10: positions read from the bus's GPS device by cron-daily (step gps), or the short error code of the read
+   * (T.recordGpsPositions). System only, and only that function runs it: POST /command refuses it.
+   */
+  'transport.recordGpsPositions': {
+    slice: 'transport', serverOnly: true, functionOnly: 'cron-daily', load: ([tripId]) => ({ tripId }),
+    authorize: p => allow(p, 'system'),
+    run(db, [tripId, fixes, status = null], ctx) {
+      const r = T.recordGpsPositions(db, tripId, fixes, status, ctx);
+      const { positions, ...trip } = tripOut(db, r.trip);
+      return { trip, newEvents: r.newEvents, accepted: r.accepted, rejected: r.rejected, stale: r.stale, gps: r.gps };
     },
   },
   /** cron-daily housekeeping: end a trip left running (> 3 h) — system only. */

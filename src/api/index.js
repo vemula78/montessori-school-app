@@ -421,6 +421,8 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     activeTrip: op(routeId => { const p = me(); mustRoute(p, db(), routeId); const t = T.activeTripFor(db(), routeId); return t ? tripOut(t, p) : null; }),
     /** For the driver's screen, of a trip it holds (from activeTrip): riders not yet marked, each child's standing mark, the next stop, whether the route is finished. */
     checklist: op(trip => { const p = allow('admin', 'driver'); mustRoute(p, db(), trip?.routeId); return T.tripChecklist(db(), trip); }),
+    /** Phase 10, of a trip it holds (from activeTrip): the bus GPS line {ok, attention, text} for the principal and the driver, or null (no bus GPS on this route, simulated or over). */
+    gpsLine: op(trip => { const p = allow('admin', 'driver'); const r = mustRoute(p, db(), trip?.routeId); return T.gpsLine(r, trip, nowISO(clock())); }),
     trips: op(({ routeId, date } = {}) => {
       const p = me(); const d = db();
       const routeIds = new Set(visibleRoutes(p, d).map(r => r.id));
@@ -1434,6 +1436,9 @@ export function createApi(opts = {}) {
   const surface = createSurface({ db, me, clock, cmd, appUsers: () => demoAppUsers(db()) });
   const { people, notices, threads, calendar, transport, fees, attendance, diary, audit, importHelpers, curriculum, observations, progress, reports } = surface;
   const today = () => todayISO(clock());
+  // the demo has no server to read a bus's GPS device: no bus GPS line (and no false "no recent position" alarm)
+  const gpsLineChecked = transport.gpsLine;
+  transport.gpsLine = op(async trip => { await gpsLineChecked(trip); return null; });
 
   // ---------------- live trip feed (demo: same-browser commits and storage events) ----------------
   /** fn({type:'position', fix}) for each new kept fix; fn({type:'trip', trip}) when status/events change (positions omitted). */

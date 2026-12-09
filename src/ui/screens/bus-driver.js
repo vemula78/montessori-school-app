@@ -77,9 +77,12 @@ export async function render(ctx) {
   async function loadCheck() {
     try { check = await api.transport.checklist(trip || { routeId: route.id, direction, stopEvents: [], childEvents: [] }); } catch { check = null; }
   }
+  // Phase 10: the bus's own GPS device (routes with bus GPS only), read by the school server every minute
+  let gps = null;
   async function refresh() {
     trip = await api.transport.activeTrip(route.id);
     if (!trip) liveFix = null;
+    try { gps = trip ? await api.transport.gpsLine(trip) : null; } catch { gps = null; }
     await loadCheck();
     try { absentIds = new Set((await api.transport.absences(route.id)).map((a) => a.studentId)); } catch { /* unavailable: no list */ }
     paintStatus();
@@ -108,8 +111,11 @@ export async function render(ctx) {
     const gpsBad = !trip.simulated && mine && ['denied', 'unavailable', 'timeout'].includes(s.gps.status);
     const idle = age != null && age > 20 * 60;
     const offline = real && mine && (s.online === false || s.queued > 0);
+    // with the bus GPS working, parents still see the bus while the phone is not tracking: a warning, not the alarm
+    const busGpsOk = !!(gps && gps.ok);
     el.innerHTML = `<div class="card stack">
-      ${trackingOff ? `<div class="banner alarm" role="alert" style="margin:0"><strong>Tracking is OFF.</strong> Parents cannot see the bus.${geo.ok ? '<button class="btn block" data-resume style="margin-top:8px">Tap to resume tracking</button>' : ` ${esc(geo.message)}`}</div>` : ''}
+      ${trackingOff ? `<div class="banner ${busGpsOk ? 'warn' : 'alarm'}" role="alert" style="margin:0"><strong>${busGpsOk ? 'Phone tracking is off.' : 'Tracking is OFF.'}</strong> ${busGpsOk ? 'Parents see the bus from its own GPS device.' : 'Parents cannot see the bus.'}${geo.ok ? '<button class="btn block" data-resume style="margin-top:8px">Tap to resume tracking</button>' : ` ${esc(geo.message)}`}</div>` : ''}
+      ${gps ? `<div class="${gps.ok ? 'muted' : 'err'}">${esc(gps.text)}</div>` : ''}
       <div class="row between"><div class="row"><span class="pulse"></span><strong>Trip active</strong> ${badge(trip.direction === 'pickup' ? 'Morning pickup' : 'Afternoon drop', 'info')}${trip.simulated ? badge('SIMULATED', 'sim') : ''}</div><small>Started ${ftime(trip.startedAt)}</small></div>
       ${gpsBad ? `<div class="banner bad" style="margin:0"><strong>${esc(s.gps.status === 'denied' ? 'Location permission denied' : s.gps.status === 'timeout' ? 'GPS timeout' : 'Position unavailable')}.</strong> ${esc(s.gps.message)}</div>` : ''}
       ${offline ? `<div class="banner warn" style="margin:0"><strong>${s.online === false ? 'No connection.' : 'Catching up.'}</strong> ${esc(s.queued)} position${s.queued === 1 ? '' : 's'} waiting to be sent${s.online === false ? ' - they will go out, in order, as soon as the phone is back online' : ''}. Parents see the bus where it was last reported.${s.dropped ? ` ${esc(s.dropped)} oldest position${s.dropped === 1 ? ' was' : 's were'} dropped because the wait was too long.` : ''} Do not close this app: waiting positions are lost if it is closed.</div>` : ''}

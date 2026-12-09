@@ -48,16 +48,20 @@ export const SCHEMA_VERSION = 11; // v2 (Phase 3): learning collections, consent
  *   startDate:string, endDate:string, programIds:string[], description:string, source:'manual'|'import', importBatchId:string|null}} CalendarEvent
  * @typedef {{id:string, name:string, lat:number, lng:number, seq:number, scheduledPickup:string, scheduledDrop:string}} Stop
  * @typedef {{id:string, name:string, busNo:string, driverId:string, attendantId:string|null, transportFeePaise:number,
- *   stops:Stop[], path:{lat:number,lng:number}[]|null}} Route
+ *   stops:Stop[], path:{lat:number,lng:number}[]|null, gps?:{key:string, deviceRef:string|null}|null}} Route
  *   transportFeePaise is charged once per fee installment for a student on the route.
+ *   gps (Phase 10): the bus's GPS device is read from the school's tracking server; key names the function secrets
+ *   GPS_<KEY>_USER / GPS_<KEY>_PASSWORD (the login is never in the data), deviceRef the bus on that server (optional).
  * @typedef {{lat:number, lng:number, accuracy:number, ts:string}} Fix
  * @typedef {{stopId:string, type:'nearing'|'arrived'|'departed', ts:string}} StopEvent
  * @typedef {{studentId:string, stopId:string, type:'boarded'|'dropped'|'absent'|'corrected', ts:string, by:string,
  *   corrects?:string, correctsTs?:string}} ChildEvent   'corrected' undoes the child's latest standing mark
  * @typedef {{id:string, routeId:string, direction:'pickup'|'drop', date:string, driverId:string, simulated:boolean,
  *   status:'active'|'ended', startedAt:string, endedAt:string|null, positions:Fix[], stopEvents:StopEvent[],
- *   childEvents:ChildEvent[], tracker?:Object, busCheckedAt?:string, busCheckedBy?:string, autoEnded?:string}} Trip
+ *   childEvents:ChildEvent[], tracker?:Object, busCheckedAt?:string, busCheckedBy?:string, autoEnded?:string,
+ *   gps?:{lastAt:string|null, checkedAt:string, error:null|'no_login'|'auth'|'unreachable'|'bad_response'|'stale'}}} Trip
  *   tracker = per-stop hysteresis state used by event derivation (domain/transport.js).
+ *   gps (Phase 10) = the last read of the bus's GPS device (routes with gps only): short codes, never a server message.
  * @typedef {{id:string, name:string, kind:'tuition'|'transport'|'materials'|'admission'|'lateFee'}} FeeHead
  * @typedef {{headId:string, amountPaise:number}} StructureLine
  * @typedef {{name:string, dueDate:string, lines:StructureLine[]}} Installment

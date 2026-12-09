@@ -40,8 +40,9 @@ export function pushMessages(name, before, after, result) {
   const out = [];
   // stop events: nearing/arrived to the families at that stop; leaving a stop tells the next stop (visiting order) it is
   // next, unless the bus is already nearing it. A child marked absent on this trip is left out. A batch of backlog
-  // fixes (recordPositions) can hold several events for one stop: only the latest is news.
-  if ((name === 'transport.recordPosition' || name === 'transport.recordPositions') && result && result.newEvents && result.newEvents.length) {
+  // fixes (recordPositions) can hold several events for one stop: only the latest is news. Positions read from the bus's
+  // GPS device (recordGpsPositions, Phase 10) alert exactly as the phone's do.
+  if (['transport.recordPosition', 'transport.recordPositions', 'transport.recordGpsPositions'].includes(name) && result && result.newEvents && result.newEvents.length) {
     const trip = byId(after.trips, result.trip.id);
     const route = trip && byId(after.routes, trip.routeId);
     const absent = new Set(trip ? effectiveChildEvents(trip).filter(e => e.type === 'absent').map(e => e.studentId) : []);

@@ -228,6 +228,9 @@ async function adminHome(ctx) {
         const lastAt = r.stops.map((s) => (t.direction === 'drop' ? s.scheduledDrop : s.scheduledPickup)).sort().pop();
         const now = new Date();
         if (t.date < today || now.getHours() * 60 + now.getMinutes() > mins(lastAt) + 30) stillRunning.push(['#/bus', 'bus', `Trip still running: ${r.name} (${t.direction === 'drop' ? 'afternoon drop' : 'morning pickup'} since ${fdatetime(t.startedAt)})`]);
+        // Phase 10: a running trip whose bus GPS reports an error or no position for 5 minutes
+        const gps = await api.transport.gpsLine(t);
+        if (gps && gps.attention) stillRunning.push(['#/bus', 'bus', `${gps.text}: ${r.name}`]);
       } catch { busFail += 1; }
     }
   } catch { busFail += 1; }

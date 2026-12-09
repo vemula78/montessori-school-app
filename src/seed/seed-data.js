@@ -101,6 +101,8 @@ const ROUTE_DEFS = [
     id: 'route-1', name: 'Route 1 - Maple Grove East', busNo: 'KA-00-DEMO-01', driverId: ID.d1, feePaise: 450000,
     stops: [['Banyan Circle', 12.8935, 77.6040], ['Lotus Park Gate', 12.8975, 77.5985], ['Cedar Road Junction', 12.9010, 77.5935], ['Mango Lane Corner', 12.9030, 77.5905], ['Peacock Apartments', 12.9060, 77.5862]],
     pickup: ['07:10', '07:18', '07:26', '07:34', '07:42'], drop: ['15:20', '15:28', '15:36', '15:44', '15:52'],
+    // Phase 10: this bus's GPS device is read from the tracking server (login: function secrets GPS_BUS1_*)
+    gps: { key: 'BUS1', deviceRef: null },
   },
   {
     id: 'route-2', name: 'Route 2 - Lakeview North', busNo: 'KA-00-DEMO-02', driverId: ID.d2, feePaise: 520000,
@@ -118,7 +120,7 @@ function buildRoute(def) {
     const n = stops[i + 1];
     if (n) path.push({ lat: +((s.lat + n.lat) / 2 + 0.0004).toFixed(5), lng: +((s.lng + n.lng) / 2 - 0.0004).toFixed(5) });
   });
-  return { id: def.id, name: def.name, busNo: def.busNo, driverId: def.driverId, attendantId: null, transportFeePaise: def.feePaise, stops, path };
+  return { id: def.id, name: def.name, busNo: def.busNo, driverId: def.driverId, attendantId: null, transportFeePaise: def.feePaise, stops, path, ...(def.gps ? { gps: def.gps } : {}) };
 }
 
 // ---------------------------------------------------------------- fee data
