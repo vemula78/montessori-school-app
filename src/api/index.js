@@ -29,6 +29,7 @@ import { parseCsvObjects } from '../domain/csv.js';
 import * as I from '../domain/import-people.js';
 import { guardianExport } from '../domain/export.js';
 import { previewCurriculumCsv } from '../domain/curriculum.js';
+import { previewStaffCsv, STAFF_CSV_TEMPLATE } from '../domain/staff-import.js';
 import { listPresentations } from '../domain/presentations.js';
 import { listObservations, learnerVisible } from '../domain/observations.js';
 import { progressState, progressHistory } from '../domain/progress.js';
@@ -248,6 +249,10 @@ export function createSurface({ db, me, clock, cmd, appUsers, requireConsent = f
     setProgramActive: cmd('setup.setProgramActive'),
     saveStaff: cmd('setup.saveStaff'),
     setStaffActive: cmd('setup.setStaffActive'),
+    /** previewStaffCsv(text) → {rows:[{line, status, reason, target}], counts}: pure, nothing is written. importStaff(text) previews the same text again itself. */
+    previewStaffCsv: op(text => { allow('admin'); return previewStaffCsv(db(), text); }),
+    staffCsvTemplate: op(() => { allow('admin'); return STAFF_CSV_TEMPLATE; }),
+    importStaff: cmd('setup.importStaff'),
     saveRoute: cmd('setup.saveRoute'),
     setRouteActive: cmd('setup.setRouteActive'),
     saveStop: cmd('setup.saveStop'),

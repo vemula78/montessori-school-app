@@ -38,7 +38,7 @@ async function staff(ctx, host) {
   const progName = new Map(db.programs.map((p) => [p.id, p.name]));
   const people = [...db.staff].sort((a, b) => (open(b) - open(a)) || fullName(a).localeCompare(fullName(b)));
   const drives = (s) => db.routes.filter((r) => open(r) && (r.driverId === s.id || r.attendantId === s.id)).map((r) => r.name);
-  host.innerHTML = `<div class="row between"><span class="muted">${esc(people.filter(open).length)} on the staff</span><span class="row"><a class="btn" href="${esc(ctx.href('/print/staff-id/all'))}">Staff ID cards</a><button class="btn primary" data-act="staff-edit">Add a staff member</button></span></div>
+  host.innerHTML = `<div class="row between"><span class="muted">${esc(people.filter(open).length)} on the staff</span><span class="row"><a class="btn" href="${esc(ctx.href('/print/staff-id/all'))}">Staff ID cards</a><a class="btn" href="${esc(ctx.href('/import/staff'))}">Import from a CSV</a><button class="btn primary" data-act="staff-edit">Add a staff member</button></span></div>
     ${people.length ? `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Role</th><th>Classes / route</th><th>Phone</th><th>Status</th><th></th></tr></thead><tbody>
       ${people.map((s) => `<tr><td>${esc(fullName(s))}${s.id === ctx.persona.staffId ? ' <small>(you)</small>' : ''}</td><td>${esc(ROLE[s.role] || s.role)}</td>
         <td>${esc([...(s.programIds || []).map((id) => progName.get(id) || id), ...drives(s)].join(', ') || DASH)}</td><td>${esc(s.phone || DASH)}</td>
@@ -46,7 +46,7 @@ async function staff(ctx, host) {
         <td><div class="row" style="gap:6px">${open(s) ? `<button class="btn sm" data-act="staff-edit" data-id="${esc(s.id)}">Edit</button><a class="btn sm" href="${esc(ctx.href(`/print/staff-id/${s.id}`))}">ID card</a>${s.id === ctx.persona.staffId ? '' : `<button class="btn sm danger" data-act="staff-off" data-id="${esc(s.id)}" data-name="${esc(fullName(s))}">Take off the staff</button>`}`
           : `<button class="btn sm" data-act="staff-on" data-id="${esc(s.id)}">Bring back</button>`}</div></td></tr>`).join('')}
     </tbody></table></div>` : empty('No staff yet')}
-    <small>A new staff member signs in with the email given here: send their invitation from Administration &gt; Accounts. A sign-in email is changed there too.</small>`;
+    <small>A new staff member signs in with the email given here and a code the app emails them; their first sign-in links them to this record. Invite on Administration &gt; Accounts also emails them. A sign-in email is changed there too.</small>`;
 }
 
 handlers['staff-edit'] = async (ctx, { id }) => {

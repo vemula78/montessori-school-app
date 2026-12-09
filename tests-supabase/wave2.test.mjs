@@ -196,6 +196,24 @@ test('closing a staff record closes the sign-in at once (snapshot revoked, comma
   assert.equal((await snapshot(tpb)).status, 'active');
 });
 
+test('staff from a CSV: principal only; rows are added through saveStaff and not kept in import_rows; the first email-code sign-in links the new teacher', async () => {
+  const email = `csv-${randomUUID().slice(0, 8)}@example.com`; // fresh per run: the suites may run on a used database
+  const csv = `First name,Last name,Role,Email,Phone,Classes\nCsv,Stubbington,teacher,${email},+91-90000-00399,Primary B\nNo,Email,teacher,,,`;
+  const importRows = psql('select count(*) from import_rows');
+  refused(await command(tpa.token, 'setup.importStaff', csv), 403, 'NOT_ALLOWED', 'a teacher');
+  refused(await command(acct.token, 'setup.importStaff', csv), 403, 'NOT_ALLOWED', 'the accountant');
+  const r = ok(await command(admin.token, 'setup.importStaff', csv), 'import');
+  assert.deepEqual([r.inputRows, r.created, r.duplicate, r.quarantined], [2, 1, 0, 1]);
+  const id = r.staffIds[0];
+  assert.equal(psql(`select email from staff_contacts where staff_id = '${id}'`), email);
+  assert.equal(psql(`select count(*) from staff_programs where staff_id = '${id}' and program_id = 'prog-primary-b'`), '1');
+  assert.equal(psql('select count(*) from import_rows'), importRows, 'staff rows are never staged where the accountant can read them');
+  assert.equal(ok(await command(admin.token, 'setup.importStaff', csv), 're-import').created, 0, 'a re-import adds nobody');
+  const t = await signIn(email); // a new auth user confirmed by the emailed code, as in the app
+  assert.equal(psql(`select role || ' ' || status || ' ' || staff_id from app_users where user_id = '${t.userId}'`), `teacher active ${id}`);
+  assert.equal((await snapshot(t)).status, 'active');
+});
+
 test('#12 #84 notice files: uploaded with the command (checked from the bytes, ≤ 2 MB), attached when sent, served to the notice\'s families only, never after withdrawal; a correction that drops a file deletes it', async () => {
   const pdf = (n = 2000) => Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(n, 0x20), Buffer.from('\n%%EOF')]);
   const objectOf = id => psql(`select count(*) from storage.objects where bucket_id = 'notice-files' and name = (select doc->>'path' from notice_files where id = '${id}')`);

@@ -754,6 +754,17 @@ system)"** invoice per student per installment; historical receipts are not recr
 `inputRows = ok + quarantined + duplicate` and `Σ opening balances imported = Σ source outstanding`; re-importing the
 same file marks every imported row `duplicate (batch …)`. Mapping presets use generic names only.
 
+**Staff from a CSV** (principal only; `#/import/staff`, linked from Staff, classes & routes and from the import tabs;
+both modes): columns First name, Last name (or one Name column), Role (principal/teacher/accountant/driver), Email,
+Phone, Classes (teachers only, by class name, `;` or `|` between several). `api.setup.previewStaffCsv(text)` checks
+it with nothing written; `setup.importStaff(text)` (slice `setup`) previews the same text again on the server and adds
+each `ok` row through `saveStaff`, so the email, role and class rules are the Staff form's. Everyone except a driver
+needs an email; an email already on the staff under the same name and role is a duplicate, under another name or role
+(or a parent's email) a conflict; repeats in the file follow the children import's rule. `inputRows = ok + duplicate +
+quarantined`. The rows travel inside the command and are **not** staged in `import_rows` (the accountant reads that
+table; staff contacts are the principal's only). **No passwords are made**: each person signs in with the email and
+an emailed code, and `app.link_new_auth_user` links that first sign-in to the staff record and role.
+
 ### First run of a new project
 
 After `supabase db push`, the database is empty. Create the school profile, academic year(s), programs, fee heads,

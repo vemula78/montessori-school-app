@@ -40,7 +40,7 @@ export function makeImportScreen(kind) {
 
     const tabs = () => `<div class="seg" style="margin-bottom:14px">
       ${persona.role === 'admin' ? `<a href="#/import" ${kind === 'children' ? 'aria-current="page"' : ''}>Children and families</a>` : ''}
-      <a href="#/import/fees" ${kind === 'fees' ? 'aria-current="page"' : ''}>Outstanding fees</a></div>`;
+      <a href="#/import/fees" ${kind === 'fees' ? 'aria-current="page"' : ''}>Outstanding fees</a>${persona.role === 'admin' ? '<a href="#/import/staff">Staff</a>' : ''}</div>`;
 
     const note = kind === 'children'
       ? 'Import the children first, then the outstanding fees. Siblings who share a parent phone or email are linked to one parent record automatically.'

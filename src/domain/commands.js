@@ -49,6 +49,7 @@ import { isISODate, compareISO } from './dates.js';
 import * as AD from './admin.js';
 import * as CA from './care.js';
 import * as SU from './setup.js';
+import * as SI from './staff-import.js';
 import * as EV from './evaluations.js';
 import * as SG from './signatures.js';
 import * as SC from './school.js';
@@ -1325,6 +1326,8 @@ export const COMMANDS = {
   'setup.setProgramActive': { slice: 'setup', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SU.setProgramActive(db, a || {}, ctx) },
   'setup.saveStaff': { slice: 'setup', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SU.saveStaff(db, a || {}, ctx) },
   'setup.setStaffActive': { slice: 'setup', authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SU.setStaffActive(db, a || {}, ctx) },
+  /** importStaff(text) — staff from a CSV (the principal): the text is previewed again here (previewStaffCsv), never the client's counts. */
+  'setup.importStaff': { slice: 'setup', authorize: p => allow(p, 'admin'), run: (db, [text], ctx) => SI.importStaff(db, text, ctx) },
   'setup.saveRoute': { slice: 'setup', load: ([a]) => ({ routeId: String(a?.id ?? '') }), authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SU.saveRoute(db, a || {}, ctx) },
   'setup.setRouteActive': { slice: 'setup', load: ([a]) => ({ routeId: String(a?.routeId ?? '') }), authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SU.setRouteActive(db, a || {}, ctx) },
   'setup.saveStop': { slice: 'setup', load: ([a]) => ({ routeId: String(a?.routeId ?? '') }), authorize: p => allow(p, 'admin'), run: (db, [a], ctx) => SU.saveStop(db, a || {}, ctx) },

@@ -73,6 +73,7 @@ const ROUTES = [
   { pattern: '/people', roles: ['admin'], load: () => import('./screens/people.js') },
   { pattern: '/people/:id', roles: ['admin'], load: () => import('./screens/people.js') },
   { pattern: '/setup', roles: ['admin'], load: () => import('./screens/setup.js') },
+  { pattern: '/import/staff', roles: ['admin'], load: () => import('./screens/import-staff.js') },
   { pattern: '/my-leave', roles: ['admin', 'teacher', 'accountant', 'driver'], load: () => import('./screens/my-leave.js') },
   { pattern: '/staff-leave', roles: ['admin'], load: () => import('./screens/staff-leave.js') },
   { pattern: '/medication', roles: ['admin', 'teacher', 'parent'], load: () => import('./screens/medication.js') },
