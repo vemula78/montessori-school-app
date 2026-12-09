@@ -17,11 +17,11 @@
 -- retention deletes evaluations), the evalAttendance hint of load_slice, the v5 snapshot.
 -- Migration 0011 (wave 2) from "wave 2" below: health alerts kept out of the student document, the driver's absence dates and
 -- pick-up people, teachers' trips without positions, a closed staff record closing the sign-in, the multi-row load hints.
--- Migrations 0012–0019 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A, Phase 8A, Phase 9) each have their own section near the end.
+-- Migrations 0012–0020 (staff leave, batch 2, Phase 4, Phase 5, Phase 6B, Phase 7A, Phase 8A, Phase 9, Phase 10) each have their own section near the end.
 -- Impersonation: set local role + request.jwt.claims, exactly what PostgREST does for a signed-in user.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(599);
+select plan(603);
 
 -- ---------------------------------------------------------------- helpers (rolled back with the test)
 create schema tests;
@@ -1227,6 +1227,15 @@ select tests.as_user('00000000-0000-4000-8000-000000000006');
 select throws_ok($$select public.my_collection('noticeReceipts')$$, '42501', null, 'p9_blocked_sign_in_gets_nothing');
 reset role;
 update public.app_users set status = 'active' where user_id = '00000000-0000-4000-8000-000000000006';
+
+-- ---------------------------------------------------------------- Phase 10 (migration 0020): bus GPS every minute
+-- cron-gps posts {"steps":["gps"]} to cron-daily every minute exactly like cron-trips (Vault address and secret); the other
+-- jobs are unchanged. The bus logins are function secrets: nothing about them is in the database.
+select is((select count(*)::int from cron.job where jobname = 'cron-gps' and schedule = '* * * * *'), 1, 'p10_cron_gps_every_minute');
+select ok((select command from cron.job where jobname = 'cron-gps') ~ $re$'\{"steps":\["gps"\]\}'::jsonb$re$, 'p10_cron_gps_asks_for_the_gps_step_only');
+select ok((select command from cron.job where jobname = 'cron-gps') like '%/cron-daily%' and (select command from cron.job where jobname = 'cron-gps') like '%name = ''cron_secret''%'
+  and (select command from cron.job where jobname = 'cron-gps') like '%name = ''functions_url''%', 'p10_cron_gps_uses_the_vault_address_and_secret');
+select ok((select command from cron.job where jobname = 'cron-trips') not like '%gps%' and (select command from cron.job where jobname = 'cron-daily') not like '%gps%', 'p10_other_jobs_unchanged');
 
 select * from finish();
 rollback;

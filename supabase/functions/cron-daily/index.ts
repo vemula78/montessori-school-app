@@ -27,6 +27,13 @@
 //  14. noticesDue (schema v10; also every 15 minutes in cron-trips): scheduled notices whose time has come are sent once
 //      (notices.sendDue: receipts, sentAt, audit) and pushed like a normal send. Retention (step 10) also deletes parents'
 //      contact-detail requests 90 days after the principal's decision (contactRequestsDue)
+//  15. gps (Phase 10; only when asked: job cron-gps every minute, body {"steps":["gps"]}; never in the full daily run):
+//      for each active, real (not simulated) trip whose route has `gps`, the bus's latest positions are read from the
+//      school's tracking server (_shared/gps-providers.js; secrets GPS_SERVER_URL, GPS_PROVIDER, GPS_<KEY>_USER and
+//      GPS_<KEY>_PASSWORD) and recorded by transport.recordGpsPositions, which also stamps the trip's gps status (a
+//      missing login → no_login, no request). Body gpsRounds 1–4 (default 4): rounds 15 s apart, stopping early when no
+//      tracked trip is running, never past about 50 s. The report counts per round (trips polled, fixes accepted, rejected,
+//      stale, invalid, errors by code): never a key, an address or a credential. One trip's failure never stops the others.
 // Every step runs; the answer is HTTP 500 {ok:false, failedSteps, report} if any step threw, if a privacy step (photo
 // consent sweep, retention, photo cleanup, erasure clean-up) reports errors[] / failed > 0, or if gateway events reached
 // the retry cap in the last 7 days (failedStepsOf, _shared/cron.js). A failed push in the reminders step is routine
@@ -57,11 +64,14 @@ import { remindersDue, lateFeesDueList } from '../_shared/domain/reminders.js';
 import { dateInZone, IST_OFFSET_MIN } from '../_shared/domain/dates.js';
 import { byId } from '../_shared/domain/people.js';
 import { failedStepsOf, reminderStatus, healthcheckUrl } from '../_shared/cron.js';
+import { gpsStep, GPS_ROUNDS_MAX } from '../_shared/gps-job.js';
 
 const CRON_SECRET = Deno.env.get('CRON_SECRET') ?? '';
 const HEALTHCHECK_URL = Deno.env.get('HEALTHCHECK_URL') ?? '';
 const TRIP_MAX_MS = 3 * 3600_000, STALE_MS = 20 * 60_000, POSITIONS_DAYS = 30, SIGN_IN_DAYS = 90, MAX_EVENT_ATTEMPTS = 10, STRANDED_MS = 10 * 60_000;
-const ALL_STEPS = ['reminders', 'gatewayRetries', 'trips', 'positionsPruned', 'invites', 'requestLogsPruned', 'erasureCleanup', 'photosConsentSweep', 'retention', 'photosCleanup', 'signInEventsPruned', 'filesCleanup', 'noticesDue'];
+const ALL_STEPS = ['reminders', 'gatewayRetries', 'trips', 'positionsPruned', 'invites', 'requestLogsPruned', 'erasureCleanup', 'photosConsentSweep', 'retention', 'photosCleanup', 'signInEventsPruned', 'filesCleanup', 'noticesDue', 'gps'];
+// the full daily run (no steps in the body): every step but gps, which runs only when asked (job cron-gps)
+const DAILY_STEPS = ALL_STEPS.filter(s => s !== 'gps');
 
 async function step<T>(report: Record<string, unknown>, only: Set<string>, name: string, fn: () => Promise<T>) {
   if (!only.has(name)) return;
@@ -84,10 +94,11 @@ Deno.serve(async (req) => {
   try {
     if (!CRON_SECRET) throw coded('NOT_ALLOWED', 'CRON_SECRET is not configured');
     if (!timingSafeEqual(req.headers.get('x-cron-secret') || '', CRON_SECRET)) throw coded('UNAUTHENTICATED', 'Bad cron secret');
-    let asked: unknown = null;
-    try { asked = (await req.json())?.steps ?? null; } catch { /* empty body: every step */ }
+    let asked: unknown = null, gpsRounds: unknown = undefined;
+    try { const b = await req.json(); asked = b?.steps ?? null; gpsRounds = b?.gpsRounds; } catch { /* empty body: every daily step */ }
     if (asked !== null && (!Array.isArray(asked) || asked.some(s => !ALL_STEPS.includes(s)))) throw coded('VALIDATION', `steps must be some of ${ALL_STEPS.join(', ')}`);
-    const only = new Set<string>((asked as string[] | null) ?? ALL_STEPS);
+    if (gpsRounds !== undefined && !(Number.isInteger(gpsRounds) && (gpsRounds as number) >= 1 && (gpsRounds as number) <= GPS_ROUNDS_MAX)) throw coded('VALIDATION', `gpsRounds must be a whole number from 1 to ${GPS_ROUNDS_MAX}`);
+    const only = new Set<string>((asked as string[] | null) ?? DAILY_STEPS);
     const nowMs = Date.now();
     const today = dateInZone(nowMs, IST_OFFSET_MIN);
     const report: Record<string, unknown> = { today, steps: [...only] };
@@ -233,6 +244,27 @@ Deno.serve(async (req) => {
       const push = sent.length ? await fanOut('notices.sendDue', run) : null;
       return { sent: sent.length, noticeIds: sent.map((n: any) => n.id), push };
     });
+
+    // Phase 10: the buses' own GPS devices, read from the school's tracking server (only when asked: job cron-gps).
+    // The rounds, reads and counts are _shared/gps-job.js (node-tested); here are the database, the command and push.
+    await step(report, only, 'gps', () => gpsStep({ rounds: (gpsRounds as number | undefined) ?? GPS_ROUNDS_MAX, startedMs: nowMs }, {
+      env: (name: string) => Deno.env.get(name) ?? '',
+      // active, real trips on open routes with bus GPS (read fresh every round: a trip may start or end in between)
+      tracked: async () => {
+        const [trips, routes] = await Promise.all([restAll('trips?status=eq.active&select=id,route_id,doc&order=id'), restAll('routes?select=id,doc&order=id')]);
+        const gpsOf = new Map(routes.filter((r: any) => r.doc?.gps?.key && r.doc.active !== false).map((r: any) => [r.id, r.doc.gps]));
+        return trips.filter((t: any) => !t.doc.simulated && gpsOf.has(t.route_id)).map((t: any) => ({ tripId: t.id, gps: gpsOf.get(t.route_id) }));
+      },
+      record: async (tripId: string, fixes: unknown[], status: string | null) => {
+        const run = await runCommand('transport.recordGpsPositions', [tripId, fixes, status], system('cron-gps'));
+        if (run.result.newEvents.length) await fanOut('transport.recordGpsPositions', run); // nearing/arrived alerts, as for a phone fix
+        return run.result;
+      },
+      now: () => Date.now(),
+      sleep: (ms: number) => new Promise(r => setTimeout(r, ms)),
+      fetch: globalThis.fetch,
+      log: (text: string) => console.error(text),
+    }));
 
     // every step ran; any failure makes the whole run a failure the scheduler can see (audit C6)
     // a step failed if it threw, or if it reports errors or a failure count without throwing (audit R3)

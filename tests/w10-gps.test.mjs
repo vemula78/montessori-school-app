@@ -11,6 +11,7 @@ import { COMMANDS, execute, systemPersona, personaFor, ctxFor, tripOut } from '.
 import { buildSeed } from '../src/seed/seed-data.js';
 import { readLatest, cleanFixes, gpsBaseUrl, gpsConfigProblem, GPS_MAX_BYTES } from '../supabase/functions/_shared/gps-providers.js';
 import { pushMessages } from '../supabase/functions/_shared/notify.js';
+import { gpsStep, GPS_ROUND_GAP_MS } from '../supabase/functions/_shared/gps-job.js';
 
 const BASE_MS = Date.UTC(2026, 9, 2, 2, 0, 0); // 07:30 IST
 const iso = ms => new Date(ms).toISOString();
@@ -256,4 +257,102 @@ test('adapter: https only (http only to local test hosts), no credentials in the
   assert.equal((await readLatest({ ...LOGIN, password: '' }, { fetch: noLogin })).error, 'no_login');
   assert.equal(noLogin.calls.length, 0);
   assert.equal(cleanFixes('x'), null);
+});
+
+// ---------------------------------------------------------------- the cron-daily gps step (supabase/functions/_shared/gps-job.js)
+/** A run of the step against the domain directly: tracked trips from db, the command through execute, a fake clock and fetch. */
+function jobIo(db, { env = {}, respond = () => json([]), startMs = BASE_MS } = {}) {
+  let clock = startMs;
+  const fetchFn = fakeFetch(respond);
+  const logs = [];
+  const io = {
+    env: n => env[n] || '',
+    tracked: async () => db.trips.filter(t => t.status === 'active' && !t.simulated && db.routes.find(r => r.id === t.routeId)?.gps)
+      .map(t => ({ tripId: t.id, gps: db.routes.find(r => r.id === t.routeId).gps })),
+    record: async (tripId, fixes, status) => execute('transport.recordGpsPositions', db, [tripId, fixes, status], sysCtx(clock), systemPersona('cron-gps')),
+    now: () => clock,
+    sleep: async ms => { clock += ms; },
+    fetch: fetchFn,
+    log: t => logs.push(t),
+  };
+  return { io, fetchFn, logs, startMs, advance: ms => { clock += ms; } };
+}
+const ENV = { GPS_PROVIDER: 'mock', GPS_SERVER_URL: 'http://127.0.0.1:54398', GPS_BUS1_USER: 'bus1-test', GPS_BUS1_PASSWORD: 'pw-not-real-123' };
+const ROUND0 = { trips: 0, accepted: 0, rejected: 0, stale: 0, invalid: 0, stopEvents: 0, skipped: 0, errors: {} };
+
+test('gps step: one round reads the tracked trip, records fresh fixes and counts; nothing for an untracked or simulated trip', async () => {
+  const db = fixture();
+  const plain = structuredClone(db.routes[0]);
+  delete plain.gps;
+  db.routes.push({ ...plain, id: 'R2', name: 'No GPS' });
+  const trip = T.startTrip(db, { routeId: 'R1', direction: 'pickup' }, drvCtx());
+  const other = T.startTrip(db, { routeId: 'R2', direction: 'pickup' }, drvCtx());
+  const j = jobIo(db, { env: ENV, startMs: BASE_MS + 60000, respond: () => json([{ lat: 12.9735, lng: 77.75, ts: iso(BASE_MS + 50000) }, { lat: 12.9725, lng: 77.75, ts: iso(BASE_MS + 56000) },
+    { lat: 12.97, lng: 77.75, ts: iso(BASE_MS - 10 * 60000) }, { lat: 99, lng: 0, ts: iso(BASE_MS) }]) });
+  const rep = await gpsStep({ rounds: 1, startedMs: j.startMs }, j.io);
+  assert.deepEqual(rep, { configured: true, rounds: [{ ...ROUND0, trips: 1, accepted: 2, stale: 1, invalid: 1, stopEvents: 1 }] });
+  assert.equal(j.fetchFn.calls.length, 1, 'only the tracked bus is read');
+  assert.equal(trip.positions.length, 2);
+  assert.equal(other.positions.length, 0);
+  assert.deepEqual(trip.stopEvents.map(e => e.type), ['nearing']);
+  const text = JSON.stringify(rep);
+  assert.ok(!text.includes('pw-not-real') && !text.includes('BUS1') && !text.includes('127.0.0.1'), 'the report counts only');
+  assert.ok(!JSON.stringify(trip).includes('pw-not-real') && !JSON.stringify(db.auditLog).includes('pw-not-real'));
+});
+
+test('gps step: rounds 15 s apart, early stop when no tracked trip runs, never a round after 46 s', async () => {
+  const db = fixture();
+  const j0 = jobIo(db, { env: ENV });
+  assert.deepEqual(await gpsStep({ rounds: 4, startedMs: j0.startMs }, j0.io), { configured: true, rounds: [ROUND0] }, 'no trip: one look, no wait');
+  assert.equal(j0.io.now(), BASE_MS);
+  T.startTrip(db, { routeId: 'R1', direction: 'pickup' }, drvCtx());
+  const j = jobIo(db, { env: ENV, startMs: BASE_MS + 60000 });
+  const rep = await gpsStep({ rounds: 4, startedMs: j.startMs }, j.io);
+  assert.equal(rep.rounds.length, 4);
+  assert.equal(j.io.now() - j.startMs, 3 * GPS_ROUND_GAP_MS);
+  const slow = jobIo(db, { env: ENV, startMs: BASE_MS + 60000 });
+  slow.io.record = async (...a) => { slow.advance(9000); return execute('transport.recordGpsPositions', db, a, sysCtx(slow.io.now()), systemPersona('cron-gps')); };
+  const r2 = await gpsStep({ rounds: 4, startedMs: slow.startMs }, slow.io);
+  assert.equal(r2.rounds.length, 2, 'slow rounds leave no time for a third before 46 s');
+  assert.ok(slow.io.now() - slow.startMs <= 50000);
+});
+
+test('gps step: missing login → no_login without a request; wrong login → auth; unknown provider → bad_response and a step error', async () => {
+  const db = fixture();
+  const trip = T.startTrip(db, { routeId: 'R1', direction: 'pickup' }, drvCtx());
+  const noLogin = jobIo(db, { env: { ...ENV, GPS_BUS1_PASSWORD: '' } });
+  const a = await gpsStep({ rounds: 1, startedMs: noLogin.startMs }, noLogin.io);
+  assert.deepEqual([a.rounds[0].errors, noLogin.fetchFn.calls.length, trip.gps.error], [{ no_login: 1 }, 0, 'no_login']);
+  const notSetUp = jobIo(db, { env: {} });
+  assert.deepEqual(await gpsStep({ rounds: 1, startedMs: notSetUp.startMs }, notSetUp.io), { configured: false, rounds: [{ ...ROUND0, trips: 1, errors: { no_login: 1 } }] });
+  const refused = jobIo(db, { env: ENV, respond: () => json({ message: 'invalid password for bus1-test' }, 401) });
+  const b = await gpsStep({ rounds: 1, startedMs: refused.startMs }, refused.io);
+  assert.deepEqual([b.rounds[0].errors, trip.gps.error, trip.positions.length], [{ auth: 1 }, 'auth', 0]);
+  assert.ok(!JSON.stringify(trip).includes('invalid password'));
+  const unknown = jobIo(db, { env: { ...ENV, GPS_PROVIDER: 'other-software' } });
+  const c = await gpsStep({ rounds: 1, startedMs: unknown.startMs }, unknown.io);
+  assert.match(c.error, /GPS_PROVIDER is not a known provider/);
+  assert.deepEqual([c.rounds[0].errors, unknown.fetchFn.calls.length, trip.gps.error], [{ bad_response: 1 }, 0, 'bad_response']);
+});
+
+test('gps step: one trip failing never stops the others; a trip that ended meanwhile is skipped', async () => {
+  const db = fixture();
+  db.routes.push({ ...structuredClone(db.routes[0]), id: 'R2', name: 'Second line', gps: { key: 'BUS2', deviceRef: 'dev-2' } });
+  db.routes.push({ ...structuredClone(db.routes[0]), id: 'R3', name: 'Third line', gps: { key: 'BUS3', deviceRef: null } });
+  const t1 = T.startTrip(db, { routeId: 'R1', direction: 'pickup' }, drvCtx());
+  const t2 = T.startTrip(db, { routeId: 'R2', direction: 'pickup' }, drvCtx());
+  const t3 = T.startTrip(db, { routeId: 'R3', direction: 'pickup' }, drvCtx());
+  const env = { ...ENV, GPS_BUS2_USER: 'u2', GPS_BUS2_PASSWORD: 'p2', GPS_BUS3_USER: 'u3', GPS_BUS3_PASSWORD: 'p3' };
+  const j = jobIo(db, { env, startMs: BASE_MS + 60000, respond: url => (url.includes('dev-2') ? json({}, 500) : json([{ lat: 12.99, lng: 77.75, ts: iso(BASE_MS + 55000) }])) });
+  const record = j.io.record;
+  j.io.record = async (tripId, ...rest) => {
+    if (tripId === t1.id) throw Object.assign(new Error('database unavailable'), { code: 'PT500' });
+    if (tripId === t3.id) T.endTrip(db, t3.id, drvCtx(BASE_MS + 59000), { auto: true });
+    return record(tripId, ...rest);
+  };
+  const rep = await gpsStep({ rounds: 1, startedMs: j.startMs }, j.io);
+  assert.deepEqual(rep.rounds[0].errors, { failed: 1, unreachable: 1 });
+  assert.equal(rep.rounds[0].skipped, 1);
+  assert.equal(t2.gps.error, 'unreachable');
+  assert.deepEqual(j.logs, ['cron-daily gps: one trip failed (PT500)'], 'the log names the error code only');
 });

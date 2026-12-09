@@ -18,6 +18,7 @@
     "e2e": "node scripts/e2e-local.mjs",
     "perf": "node scripts/perf-snapshot.mjs",
     "mock-razorpay": "node scripts/mock-razorpay.mjs",
+    "mock-gps": "node scripts/mock-gps.mjs",
     "functions": "supabase functions serve --env-file supabase/.env.local"
   }
 }
