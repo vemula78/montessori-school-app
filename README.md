@@ -503,6 +503,9 @@ noticeReceipts 62 / 49 ms, staffAttendance (date and status only) 10 / 7 ms, 0.4
 
 ### Phase 10: bus positions from the school's GPS tracking server (migration 0020, applied to the cloud 09-Dec-2026)
 
+Demo storage key `montessori.db.v13` (returning visitors get Bus Route 1 with its bus GPS name; the demo itself has no
+server to read a GPS device, so it shows no bus GPS line).
+
 Every bus already carries a GPS device that reports to the school's tracking server, and each bus has its own login
 there (until now handed to parents). The app now reads each tracked bus's position **server-side** and feeds it into
 the running trip, so parents see their own child's bus in the app (existing RLS: the route plus live `bus_live`

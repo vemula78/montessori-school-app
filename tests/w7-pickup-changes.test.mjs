@@ -71,7 +71,7 @@ test('schema v11: migrate v10 → v11 adds pickupChanges and lessonPlans empty, 
   assert.equal(SCHEMA_VERSION, 11);
   assert.deepEqual(V11_COLLECTIONS, ['pickupChanges', 'lessonPlans']);
   for (const c of V11_COLLECTIONS) assert.ok(COLLECTIONS.includes(c), c);
-  assert.equal(DB_KEY, 'montessori.db.v12');
+  assert.equal(DB_KEY, 'montessori.db.v13', 'v13 followed (Phase 10)');
   assert.ok(OLD_DB_KEYS.includes('montessori.db.v11'));
   assert.equal(CONSENT_VERSION, 'v6');
   const seed = buildSeed(NOW);

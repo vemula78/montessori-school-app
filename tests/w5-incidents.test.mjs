@@ -69,7 +69,7 @@ test('schema v9: migrate v8 → v9 adds the six Phase 5 lists empty and changes 
   assert.equal(SCHEMA_VERSION, 11, 'v10 followed (Phase 6B; tests/w6-notices-schedule)');
   assert.deepEqual(V9_COLLECTIONS, ['incidents', 'slips', 'slipReplies', 'menuWeeks', 'staffAttendance', 'coverAssignments']);
   for (const c of V9_COLLECTIONS) assert.ok(COLLECTIONS.includes(c), c);
-  assert.equal(DB_KEY, 'montessori.db.v12', 'v12 followed (Phase 7A)');
+  assert.equal(DB_KEY, 'montessori.db.v13', 'v13 followed (Phase 10)');
   assert.ok(OLD_DB_KEYS.includes('montessori.db.v9') && OLD_DB_KEYS.includes('montessori.db.v10'));
   const seed = buildSeed(NOW);
   assert.deepEqual(validateDb(seed), []);

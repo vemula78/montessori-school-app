@@ -59,7 +59,7 @@ test('schema v10: migrate v9 → v10 adds noticeStaffReceipts and contactRequest
   assert.equal(SCHEMA_VERSION, 11);
   assert.deepEqual(V10_COLLECTIONS, ['noticeStaffReceipts', 'contactRequests']);
   for (const c of V10_COLLECTIONS) assert.ok(COLLECTIONS.includes(c), c);
-  assert.equal(DB_KEY, 'montessori.db.v12', 'v12 followed (Phase 7A)');
+  assert.equal(DB_KEY, 'montessori.db.v13', 'v13 followed (Phase 10)');
   assert.ok(OLD_DB_KEYS.includes('montessori.db.v10'));
   const seed = buildSeed(NOW);
   assert.deepEqual(validateDb(seed), []);

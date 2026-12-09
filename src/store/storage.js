@@ -19,8 +19,9 @@ import { validateDb, checkStructure } from '../domain/validate.js';
 // visitor empty Learning lists, so a fresh key gives every demo visitor the full sample data instead.
 // v4: absences and pick-up (11-Oct-2026), for the same reason. v5: wave 2 (progress reports, signatures, school settings;
 // 24-Oct-2026).
-export const DB_KEY = 'montessori.db.v12';
-export const OLD_DB_KEYS = ['montessori.db.v1', 'montessori.db.v2', 'montessori.db.v3', 'montessori.db.v4', 'montessori.db.v5', 'montessori.db.v6', 'montessori.db.v7', 'montessori.db.v8', 'montessori.db.v9', 'montessori.db.v10', 'montessori.db.v11'];
+// v13: Phase 10 (09-Dec-2026): Bus Route 1 carries its bus GPS name (route.gps) and the sample data is current again.
+export const DB_KEY = 'montessori.db.v13';
+export const OLD_DB_KEYS = ['montessori.db.v1', 'montessori.db.v2', 'montessori.db.v3', 'montessori.db.v4', 'montessori.db.v5', 'montessori.db.v6', 'montessori.db.v7', 'montessori.db.v8', 'montessori.db.v9', 'montessori.db.v10', 'montessori.db.v11', 'montessori.db.v12'];
 export const CORRUPT_PREFIX = 'montessori.db.corrupt.';
 export const APPROX_QUOTA_BYTES = 5 * 1024 * 1024;
 

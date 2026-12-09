@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createEmptyDb, SCHEMA_VERSION } from '../src/store/schema.js';
-import { Storage, memoryBackend, DB_KEY, CORRUPT_PREFIX } from '../src/store/storage.js';
+import { Storage, memoryBackend, DB_KEY, OLD_DB_KEYS, CORRUPT_PREFIX } from '../src/store/storage.js';
 import { createApi } from '../src/api/index.js';
 import { buildSeed } from '../src/seed/seed-data.js';
 import { validateDb } from '../src/domain/validate.js';
@@ -154,7 +154,7 @@ const v1Blob = () => {
   return d;
 };
 
-test('DB_KEY v12: returning demo visitors get the Phase 7A sample data (pick-up changes, a lesson plan for this week); migrate() alone would leave those lists empty', () => assert.equal(DB_KEY, 'montessori.db.v12'));
+test('DB_KEY v13: returning demo visitors get the Phase 10 sample data (Bus Route 1 with its bus GPS name); their v12 copy is removed', () => { assert.equal(DB_KEY, 'montessori.db.v13'); assert.ok(OLD_DB_KEYS.includes('montessori.db.v12')); });
 
 test('a stored v1 document is migrated on load: new collections empty, leftOn null, retention not decided, nothing else changed', () => {
   const be = memoryBackend();
