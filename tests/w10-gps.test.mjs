@@ -259,6 +259,54 @@ test('adapter: https only (http only to local test hosts), no credentials in the
   assert.equal(cleanFixes('x'), null);
 });
 
+// ---------------------------------------------------------------- screens (demo api, minimal fake element)
+const { createApi } = await import('../src/api/index.js');
+const { memoryBackend } = await import('../src/store/storage.js');
+const { href } = await import('../src/ui/router.js');
+function fakeEl() {
+  const children = new Map();
+  let html = '';
+  const el = {
+    value: '', checked: false, disabled: false, textContent: '', className: '', files: [], dataset: {}, handlers: {}, children, isConnected: true,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    addEventListener(t, f) { (el.handlers[t] ||= []).push(f); },
+    querySelector(sel) { if (!children.has(sel)) children.set(sel, fakeEl()); return children.get(sel); },
+    querySelectorAll() { return []; },
+    closest: () => null, appendChild() {}, remove() {}, focus() {}, insertAdjacentHTML(_w, h) { html += h; },
+  };
+  Object.defineProperty(el, 'innerHTML', { get: () => html, set: (v) => { html = v; children.clear(); } });
+  return el;
+}
+globalThis.document ??= { createElement: () => fakeEl(), body: { appendChild() {} }, head: { appendChild() {} }, getElementById: () => null, addEventListener() {}, visibilityState: 'visible' };
+globalThis.location ??= { hash: '', reload() {} };
+const deepHtml = (el) => [el.innerHTML, ...[...el.children.values()].map(deepHtml)].join('\n');
+async function drawAs(api, who, mod, query = {}) {
+  api.session.set(who);
+  const ctx = { api, persona: api.session.current(), query, params: {}, el: fakeEl(), get db() { return api.getDb(); },
+    go() {}, setQuery() {}, href, toast() {}, onChange() {}, cleanup() {}, rerender() {} };
+  await mod.render(ctx);
+  return deepHtml(ctx.el);
+}
+
+test('screens: Setup shows a route\'s bus GPS name; the demo has no bus GPS line; Needs attention lists a bus GPS problem', async () => {
+  const NOW = new Date();
+  const api = createApi({ backend: memoryBackend(), sessionBackend: memoryBackend(), seedFn: () => buildSeed(NOW), clock: () => NOW });
+  await api.ready();
+  const Setup = await import('../src/ui/screens/setup.js');
+  const Home = await import('../src/ui/screens/home.js');
+  const rt = await drawAs(api, 'persona-stf-principal', Setup, { tab: 'routes' });
+  assert.match(rt, /bus GPS BUS1/);
+  api.session.set('persona-stf-driver-1');
+  const trip = await api.transport.startTrip({ routeId: 'route-1', direction: 'pickup' });
+  assert.equal(await api.transport.gpsLine(trip), null, 'the demo reads no GPS server: no line, no false alarm');
+  api.session.set('persona-stf-principal');
+  const evil = '<img src=x onerror=alert(1)>';
+  api.transport.gpsLine = async () => ({ ok: false, attention: true, text: `Bus GPS login refused${evil}` });
+  const home = await drawAs(api, 'persona-stf-principal', Home);
+  assert.match(home, /Bus GPS login refused&lt;img src=x onerror=alert\(1\)&gt;: Route 1 - Maple Grove East/);
+  assert.ok(!home.includes(evil), 'escaped');
+});
+
 // ---------------------------------------------------------------- the cron-daily gps step (supabase/functions/_shared/gps-job.js)
 /** A run of the step against the domain directly: tracked trips from db, the command through execute, a fake clock and fetch. */
 function jobIo(db, { env = {}, respond = () => json([]), startMs = BASE_MS } = {}) {
