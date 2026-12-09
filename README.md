@@ -469,7 +469,7 @@ The principal's snapshot was the largest: 17.7 MB, of which notice receipts (20,
 notice) and the latest progress per child and presentation (14,882) were most; under its target locally, but over a
 phone connection the payload, not the database, dominates. Phase 9 (below) fetches those on first use instead.
 
-#### Phase 9 (migration 0019): a smaller sign-in snapshot for the principal and the accountant
+#### Phase 9 (migration 0019, applied to the cloud 09-Dec-2026): a smaller sign-in snapshot for the principal and the accountant
 
 For the principal and the accountant only, `my_snapshot()` (wrapping 0018's, now `app.my_snapshot_0017`) sends
 `progressEvents`, `observations`, `photos`, `lessonPlans` and `noticeReceipts` as `[]` and names them in `deferred`, and
