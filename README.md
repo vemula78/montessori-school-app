@@ -501,6 +501,52 @@ payload. First `my_collection` call as the principal (http ms / db ms / bytes / 
 whole 14 / 9 / 0.8 MB; staffAttendance whole 17 / 11 / 1.0 MB; photos (none in the perf year) 3 ms. The accountant's
 noticeReceipts 62 / 49 ms, staffAttendance (date and status only) 10 / 7 ms, 0.43 MB.
 
+### Phase 10: bus positions from the school's GPS tracking server (migration 0020, NOT yet applied to the cloud)
+
+Every bus already carries a GPS device that reports to the school's tracking server, and each bus has its own login
+there (until now handed to parents). The app now reads each tracked bus's position **server-side** and feeds it into
+the running trip, so parents see their own child's bus in the app (existing RLS: the route plus live `bus_live`
+consent) and the shared logins can be withdrawn. Which software that server runs is not known yet: everything is built
+against a documented **mock provider**, and the real server becomes one small adapter once it is identified.
+
+- **Route config** (`setup.saveRoute`, Setup > Bus routes > Edit route > Bus GPS): optional `route.gps = {key,
+  deviceRef}`. `key` (`/^[A-Z0-9_]{1,20}$/`) names the function secrets `GPS_<KEY>_USER` / `GPS_<KEY>_PASSWORD`;
+  `deviceRef` (≤ 64) is the bus on the server when one login sees several. Two open routes never share a key (also
+  checked when a closed route is reopened). The login itself is never in the app or the database. Seed: route-1 is
+  `BUS1`.
+- **`transport.recordGpsPositions(tripId, fixes, status)`** (`functionOnly: 'cron-daily'`, system persona only; POST
+  /command refuses it): the trip must be active, not simulated, on a route with `gps`. Fixes older than 5 minutes when
+  read are dropped and counted (a device that stopped reporting); the rest go through `recordPositions`, so stop events
+  and nearing/arrived pushes are exactly a phone fix's, and the "not newer than the last fix" rule merges the device
+  with the driver's phone. The trip gets `gps: {lastAt, checkedAt, error}` with `error` one of `no_login`, `auth`,
+  `unreachable`, `bad_response`, `stale` (short codes, never a server's message). `lastAt` is the newest usable fresh
+  position the device sent, also when the phone's newer fix made it redundant, so a working device never looks silent.
+- **cron-daily step `gps`** (only when asked, never in the full daily run; job `cron-gps` every minute, body
+  `{"steps":["gps"]}`; body `gpsRounds` 1–4, default 4): rounds 15 s apart, stopping early when no tracked trip runs,
+  no round after 46 s and no read past 50 s. Each round lists the active, real trips on open routes with `gps`, reads
+  every bus at once (`_shared/gps-providers.js`), then records each trip on its own (one failure never stops the
+  others). Secrets `GPS_SERVER_URL`, `GPS_PROVIDER`, `GPS_<KEY>_USER`, `GPS_<KEY>_PASSWORD`; a missing login is
+  `no_login` with no request; an unknown `GPS_PROVIDER` is `bad_response` for every trip and a step error. The report
+  counts per round (trips, accepted, rejected, stale, invalid, stop events, skipped, errors by code): never a key, an
+  address or a credential. The rounds live in `_shared/gps-job.js` (node-tested with a fake clock and fetch).
+- **Adapter rules** (`readLatest({provider, baseUrl, user, password, deviceRef})`): https only (plain http only to
+  127.0.0.1, localhost, host.lima.internal), no credentials in the address, `redirect: 'manual'` (a redirect is an
+  error), 10 s timeout, 256 KB cap, every field checked (finite lat/lng in range, ISO time with a zone, accuracy 20 m
+  when absent, never below 0; a bad element is dropped and counted), the newest 100 kept. 401/403 → `auth`; network,
+  timeout or 5xx → `unreachable`; anything else unexpected → `bad_response`. Provider `mock` (`scripts/mock-gps.mjs`,
+  port 54398): `GET <base>/positions[?device=<ref>]` with HTTP Basic auth, answer a JSON array of
+  `{lat, lng, accuracy?, ts}`.
+- **Who sees what**: the principal's fleet card and the driver's trip screen show "Bus GPS: last position HH:MM" or the
+  plain-words error; with the bus GPS working, the driver's "Tracking is OFF" alarm becomes a warning. The principal's
+  home lists, under Needs attention, an active trip on a GPS route with an error or no device position for 5 minutes.
+  Parents see nothing new except the bus moving (`tripOut` and `parentView` leave `gps` out for parents and teachers;
+  the trip row itself, read under the unchanged RLS, still carries the short codes and times, and route rows the key).
+  The demo has no server: no bus GPS line there.
+- Tests: `tests/w10-gps.test.mjs` (route config, the command, the adapter with a fake fetch, the step's rounds);
+  `tests-supabase/w10-gps.test.mjs` (the mock server, one run with `gpsRounds: 1`, a parent of the route sees the trip
+  move and a parent of route 2 nothing, a wrong login, untracked and ended trips, the login in no response or row);
+  pgTAP `p10_*` (the job, its body and schedule).
+
 The go-live handoff for the school — click-by-click, from creating the Supabase project to installing the app on
 an iPhone — is **[docs/GO-LIVE.md](docs/GO-LIVE.md)**. This section is the technical summary.
 
@@ -687,9 +733,12 @@ The payment functions refuse to work if the key prefix (`rzp_test_` / `rzp_live_
   drop 30 min after its last stop or with no fix for 20 min, a pickup 60 min after its last stop), counting trips with
   no fix for 20 min (and those with children not marked), pruning positions older than 30 days, counting expired
   invites, and pruning request ids (7 days). Every list is read page by page (no 1000-row cap).
+- **Bus GPS devices** (Phase 10, migration 0020): on a route with `gps`, the job `cron-gps` (every minute, cron-daily
+  step `gps`) also reads the bus's own GPS device from the school's tracking server and records it through
+  `transport.recordGpsPositions`, the same rules as the phone (stop events, pushes, merge by time). The trip's `gps`
+  status is shown to the principal and the driver. Details in the Phase 10 section above.
 - Phone limits: a web app cannot track in the background and iOS pauses it when the screen locks — keep the screen
-  on (Wake Lock), dashboard-mounted phone, app installed. A native Android driver app or a ₹2–3k GPS tracker is a
-  Phase 3 option.
+  on (Wake Lock), dashboard-mounted phone, app installed. On a route with bus GPS the device covers those gaps.
 
 ### Data import from the previous system
 
@@ -729,6 +778,8 @@ supabase start                                   # first time pulls the images
 supabase db reset                                # migrations + generated seed (6 fake sign-ins, see below)
 node scripts/mock-razorpay.mjs --write-env       # once: invents LOCAL test secrets in supabase/.env.local (gitignored)
                                                  # (an older .env.local needs PUSH_TEST_ORIGINS=<RAZORPAY_API_BASE> added)
+node scripts/mock-gps.mjs --write-env            # once (Phase 10): adds GPS_SERVER_URL, GPS_PROVIDER=mock and an invented
+                                                 # BUS1 login to supabase/.env.local, each only if absent; before functions
 npm run functions                                # supabase functions serve --env-file supabase/.env.local
 supabase test db                                 # pgTAP: RLS matrix and ledger guards
 npm run test:supabase                            # Edge Function HTTP tests + realtime test (starts the mock gateway)
@@ -777,7 +828,8 @@ without activity and has no backups** — move to Pro (from $25/month; `docs/COS
 onboarded**. A plain `supabase db dump` writes table definitions only, no rows: back up with `scripts/backup.sh`
 (schema + all rows including `auth.users` + roles, in an encrypted disk image; `docs/GO-LIVE.md` step 15), weekly
 during a pilot. Photos (Storage) are in no dump and in none of Supabase's daily backups. Expected use for ~70 children: ~60k function calls and ~10 MB of positions
-per month after pruning. Razorpay: no setup fee, about 2% + GST on cards/netbanking (UPI often 0% — check the
+per month after pruning; the Phase 10 job `cron-gps` adds one cron-daily call a minute (about 45k a month, most of
+them a single quick look when no bus is running). Razorpay: no setup fee, about 2% + GST on cards/netbanking (UPI often 0% — check the
 pricing page); settlement T+2; live mode needs the school's registration documents (KYC). SMS/WhatsApp alerts are
 not built (DLT registration and per-message cost); phone OTP likewise — the school's call. Project region: Mumbai
 (ap-south-1).

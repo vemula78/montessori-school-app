@@ -29,6 +29,8 @@ opens at the same address with `/app/` added.
 | Gmail **app password** (sign-in emails) | **secret** | step 3 (Supabase SMTP form), password manager |
 | `HEALTHCHECK_URL` (optional nightly-job check) | secret (anyone with it can ping) | step 5, password manager |
 | Backup disk-image password | **secret** | step 15, password manager |
+| Each bus's GPS tracking login (`GPS_<KEY>_USER`, `GPS_<KEY>_PASSWORD`) | **secret** | step 16 secrets, password manager |
+| `GPS_SERVER_URL`, `GPS_PROVIDER` (the tracking server's address and kind) | not secret, but only as function secrets | step 16 |
 
 Rules that keep children's data safe:
 
@@ -348,6 +350,36 @@ not a backup.
 4. Then `supabase stop --no-backup` in that folder (deletes the local copy), and eject the disk image.
 5. Write the date and the result in the school's IT log.
 
+## Step 16. Bus positions from the school's GPS tracking server (not yet: wait for the developer)
+
+Every bus already has a GPS device that reports to the school's tracking server, with one login per bus. The app can
+read each bus's position from that server itself, so parents see their own child's bus in the app and the shared logins
+no longer need to be handed to parents. **Do this step only after the developer says the app knows your tracking
+server's software** (today the app only knows a pretend test server) **and that migration `0020_bus_gps.sql` is pushed**
+(`supabase db push --linked --yes`, then `supabase functions deploy command` and `supabase functions deploy cron-daily`).
+
+1. **Tell the developer**, by phone or in person (never by email or chat): the tracking server's web address and the
+   name of the software (it is usually on its login page). Do not send a login.
+2. **Choose a short name for each bus**, in capital letters, digits or `_`, for example `BUS1`, `BUS2`. In the app:
+   **Staff, classes & routes > Bus routes > Edit route > Bus GPS name**: type the bus's name on its route and **Save**.
+   If one login on the tracking server sees several buses, also type the bus's name or number on that server under
+   **Device on the GPS server**. The login itself never goes into the app.
+3. **In Terminal**, put each bus's login in as function secrets (one command; keep it on one line; one `USER` and one
+   `PASSWORD` per bus name from step 2; the developer tells you the value for `GPS_PROVIDER`):
+
+   ```
+   supabase secrets set GPS_SERVER_URL=<the tracking server's https address> GPS_PROVIDER=<from the developer> GPS_BUS1_USER=<bus 1 login> GPS_BUS1_PASSWORD=<bus 1 password> GPS_BUS2_USER=<bus 2 login> GPS_BUS2_PASSWORD=<bus 2 password>
+   ```
+
+   Save the logins in the password manager too. The address must start with `https://`; the app refuses any other.
+4. **Check:** start a real (not simulated) trip on one route. Within two minutes the principal's **Bus fleet** card for
+   that route shows **Bus GPS: last position HH:MM**. If it shows **Bus GPS login not set**, the secret names do not
+   match the bus name of step 2; **Bus GPS login refused**, the login or password is wrong; **Bus GPS server
+   unreachable** or **has no recent position**, tell the developer. The home page lists any such bus under **Needs
+   attention** while its trip runs.
+5. **Only when every bus shows its position in the app:** change the passwords on the tracking server (so the logins
+   handed to parents stop working), then repeat step 3 with the new passwords.
+
 ## If something goes wrong
 
 | What you see | Likely cause | What to do |
@@ -367,3 +399,4 @@ not a backup.
 | "Require for all" is refused | a principal or the accountant has no authenticator yet | step 13.4 for that person first |
 | Password reset email has no code | Reset Password template lacks `{{ .Token }}` | step 13.2 |
 | Whole app empty after school holiday | free project was paused | dashboard > Restore project (and upgrade, step 12) |
+| Bus fleet: "Bus GPS login not set" / "login refused" | the bus's secrets are missing, misnamed or out of date | step 16.3 with the bus name from step 16.2 |
