@@ -501,7 +501,7 @@ payload. First `my_collection` call as the principal (http ms / db ms / bytes / 
 whole 14 / 9 / 0.8 MB; staffAttendance whole 17 / 11 / 1.0 MB; photos (none in the perf year) 3 ms. The accountant's
 noticeReceipts 62 / 49 ms, staffAttendance (date and status only) 10 / 7 ms, 0.43 MB.
 
-### Phase 10: bus positions from the school's GPS tracking server (migration 0020, NOT yet applied to the cloud)
+### Phase 10: bus positions from the school's GPS tracking server (migration 0020, applied to the cloud 09-Dec-2026)
 
 Every bus already carries a GPS device that reports to the school's tracking server, and each bus has its own login
 there (until now handed to parents). The app now reads each tracked bus's position **server-side** and feeds it into
